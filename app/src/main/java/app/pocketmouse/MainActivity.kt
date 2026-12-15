@@ -1,4 +1,4 @@
-package app.phouse.mouse
+package app.pocketmouse
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -79,7 +79,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         setContentView(R.layout.activity_main)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        prefs = getSharedPreferences("phouse", Context.MODE_PRIVATE)
+        prefs = getSharedPreferences("pocketmouse", Context.MODE_PRIVATE)
         loadSettings()
         hid = HidMouse(this, this)
         sensors = getSystemService(SensorManager::class.java)
@@ -169,7 +169,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_PERMS) return
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) ensureEnabled()
-        else setStatus("Phouse needs the Nearby devices permission to act as a Bluetooth mouse. Tap Connect to try again.", R.color.warn)
+        else setStatus("PocketMouse needs the Nearby devices permission to act as a Bluetooth mouse. Tap Connect to try again.", R.color.warn)
     }
 
     private fun ensureEnabled() {
@@ -189,7 +189,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             REQ_ENABLE -> if (hid.adapter?.isEnabled == true) hid.start()
-                else setStatus("Turn on Bluetooth to use Phouse", R.color.warn)
+                else setStatus("Turn on Bluetooth to use PocketMouse", R.color.warn)
             REQ_DISCOVERABLE -> if (resultCode != RESULT_CANCELED) showPairHelp()
         }
     }
@@ -218,7 +218,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         if (!hasPermission() || hid.state == HidMouse.State.STARTING && hid.adapter?.isEnabled != true) return requestBluetooth()
         if (hid.state == HidMouse.State.UNSUPPORTED) {
             return AlertDialog.Builder(this).setTitle("Not supported")
-                .setMessage("This phone's Bluetooth doesn't allow apps to act as a mouse. That's set by the phone maker. Phouse needs Android 9+ with the Bluetooth HID Device profile.")
+                .setMessage("This phone's Bluetooth doesn't allow apps to act as a mouse. That's set by the phone maker. PocketMouse needs Android 9+ with the Bluetooth HID Device profile.")
                 .setPositiveButton("OK", null).show().let { }
         }
         val bonded = try { hid.adapter?.bondedDevices?.toList() ?: emptyList() } catch (_: SecurityException) { emptyList() }
@@ -254,7 +254,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 "• Windows: Settings → Bluetooth & devices → Add device → Bluetooth\n" +
                 "• Mac: System Settings → Bluetooth\n" +
                 "• Chromebook / Linux: Bluetooth settings → Pair new device\n\n" +
-                "Pick \"$phone\" and accept the code on both screens. It connects automatically — keep Phouse open."
+                "Pick \"$phone\" and accept the code on both screens. It connects automatically — keep PocketMouse open."
             )
             .setPositiveButton("OK", null).show()
     }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Phouse 2 - use your phone as a mouse + keyboard for your computer.
+PocketMouse - use your phone as a mouse + keyboard for your computer.
 
 Inspired by jmagine/Phouse (Android accelerometer mouse + Java server).
 This version needs no app: the phone opens a web page served by this script.
 
-  python phouse.py            # then open the printed link on your phone
+  python pocketmouse.py            # then open the printed link on your phone
 
 Only the Python standard library is required on Windows.
   - `pip install cryptography`  enables HTTPS (needed for motion sensors on phones)
@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = Path(getattr(sys, "_MEIPASS", HERE)) / "static"
 # Keep the token + certificate somewhere permanent, so the phone's saved link
 # and accepted certificate keep working between runs.
-STATE_DIR = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "Phouse"
+STATE_DIR = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "PocketMouse"
 
 # A windowed .exe has no console: make print() harmless.
 if sys.stdout is None:
@@ -229,7 +229,7 @@ def make_backend():
     try:
         return PynputBackend()
     except ImportError:
-        sys.exit("[phouse] On this OS run:  pip install pynput")
+        sys.exit("[pocketmouse] On this OS run:  pip install pynput")
 
 
 # --------------------------------------------------------------------------
@@ -271,7 +271,7 @@ def ws_write(wf, payload, op=1):
 # HTTP + WS server
 # --------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Phouse/2"
+    server_version = "PocketMouse/1"
     protocol_version = "HTTP/1.1"
     backend = None
     token = ""
@@ -326,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
         who = self.client_address[0]
         with Handler.clients_lock:
             Handler.clients += 1
-        print(f"[phouse] phone connected: {who}")
+        print(f"[pocketmouse] phone connected: {who}")
         held = set()
         try:
             while True:
@@ -355,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             with Handler.clients_lock:
                 Handler.clients -= 1
-            print(f"[phouse] phone disconnected: {who}")
+            print(f"[pocketmouse] phone disconnected: {who}")
 
     def run_command(self, line, held):
         if not line:
@@ -442,7 +442,7 @@ def make_cert(ip):
     if crt.exists() and key.exists():
         return crt, key
     k = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Phouse")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "PocketMouse")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (x509.CertificateBuilder()
             .subject_name(name).issuer_name(name).public_key(k.public_key())
@@ -478,17 +478,17 @@ def run_gui(url, httpd, scheme, error=None):
     import tkinter as tk
 
     root = tk.Tk()
-    root.title("Phouse")
+    root.title("PocketMouse")
     root.configure(bg=BG, padx=28, pady=22)
     root.resizable(False, False)
     try:
-        ico = Path(getattr(sys, "_MEIPASS", HERE)) / "phouse.ico"
+        ico = Path(getattr(sys, "_MEIPASS", HERE)) / "pocketmouse.ico"
         if ico.exists():
             root.iconbitmap(str(ico))
     except tk.TclError:
         pass
     font = "Segoe UI" if sys.platform == "win32" else "Helvetica"
-    tk.Label(root, text="Phouse", font=(font, 22, "bold"), fg=TEXT, bg=BG).pack()
+    tk.Label(root, text="PocketMouse", font=(font, 22, "bold"), fg=TEXT, bg=BG).pack()
 
     if error:
         tk.Label(root, text=error, font=(font, 11), fg="#ff5d6c", bg=BG, wraplength=340, justify="center").pack(pady=16)
@@ -573,11 +573,11 @@ def main():
     try:
         httpd = Server(("0.0.0.0", args.port), Handler)
     except OSError:
-        msg = (f"Port {args.port} is busy - Phouse is probably already running.\n"
-               "Close the other Phouse window and try again.")
+        msg = (f"Port {args.port} is busy - PocketMouse is probably already running.\n"
+               "Close the other PocketMouse window and try again.")
         if gui:
             return run_gui("", None, "", error=msg)
-        sys.exit("[phouse] " + msg)
+        sys.exit("[pocketmouse] " + msg)
     scheme = "http"
     if not args.http:
         pair = make_cert(ip)
@@ -590,14 +590,14 @@ def main():
                                            do_handshake_on_connect=False)
             scheme = "https"
         else:
-            print("[phouse] `pip install cryptography` to enable HTTPS - without it,")
+            print("[pocketmouse] `pip install cryptography` to enable HTTPS - without it,")
             print("         Air/Tilt modes won't work (phones block motion sensors on HTTP).")
 
     url = f"{scheme}://{ip}:{args.port}/?k={Handler.token}"
     if gui:
         return run_gui(url, httpd, scheme)
     print()
-    print("  PHOUSE 2 - phone mouse")
+    print("  POCKETMOUSE - phone mouse")
     print("  Open this on your phone (same Wi-Fi):")
     print(f"\n   {url}\n")
     print_qr(url)
@@ -608,7 +608,7 @@ def main():
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n[phouse] bye")
+        print("\n[pocketmouse] bye")
 
 
 if __name__ == "__main__":

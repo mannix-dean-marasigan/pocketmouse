@@ -1,4 +1,4 @@
-package app.phouse.mouse
+package app.pocketmouse
 
 /** Maps characters to USB HID key codes for a US keyboard layout on the computer. */
 object Keymap {

@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
-<title>Phouse</title>
+<title>PocketMouse</title>
 <style>
   :root{
     --bg:#0b0d12; --panel:#141821; --panel2:#1b2130; --line:#252d3c;
@@ -177,7 +177,7 @@
 
 <div id="start">
   <svg class="logo" viewBox="0 0 64 64"><rect x="16" y="4" width="32" height="56" rx="8" fill="#1b2130" stroke="#5b8cff" stroke-width="3"/><path d="M16 26h32M32 4v22" stroke="#5b8cff" stroke-width="3"/><circle cx="32" cy="42" r="4" fill="#5b8cff"/></svg>
-  <h1>Phouse</h1>
+  <h1>PocketMouse</h1>
   <p>Your phone is the mouse. Point it, tilt it, or use it as a touchpad.</p>
   <button id="go">Tap to start</button>
   <div id="startWarn"></div>
@@ -202,15 +202,15 @@ const DEFAULTS = {
   clutch: false, invX: false, invY: false, natural: true, haptics: true,
 };
 let S;
-try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.phouse || "{}")); }
+try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.pocketmouse || "{}")); }
 catch { S = structuredClone(DEFAULTS); }
 for (const m of ["air", "tilt", "pad"]) S[m] = Object.assign({}, DEFAULTS[m], S[m]);
-const save = () => localStorage.phouse = JSON.stringify(S);
+const save = () => localStorage.pocketmouse = JSON.stringify(S);
 
 /* ---------------- token ---------------- */
 const qs = new URLSearchParams(location.search);
-if (qs.get("k")) localStorage.phouseToken = qs.get("k");
-const TOKEN = localStorage.phouseToken || "";
+if (qs.get("k")) localStorage.pocketmouseToken = qs.get("k");
+const TOKEN = localStorage.pocketmouseToken || "";
 
 /* ---------------- ui helpers ---------------- */
 let toastT;
@@ -500,7 +500,7 @@ document.addEventListener("visibilitychange", () => {
   else { for (const b of held) send("u " + b); held.clear(); $$(".mb").forEach(x => x.classList.remove("down")); }
 });
 
-if (!TOKEN) $("#startWarn").textContent = "Open the link (with ?k=…) printed by phouse.py on your computer.";
+if (!TOKEN) $("#startWarn").textContent = "Open the link (with ?k=…) printed by pocketmouse.py on your computer.";
 else if (!window.isSecureContext) $("#startWarn").textContent = "HTTP mode: touchpad only. Install `cryptography` on the PC for Air/Tilt.";
 
 $("#go").onclick = async () => {

@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      HAS_KEY: ${{ secrets.PHOUSE_KEYSTORE_B64 != '' }}
+      HAS_KEY: ${{ secrets.POCKETMOUSE_KEYSTORE_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,31 +30,31 @@ jobs:
       - name: Decode signing key
         if: env.HAS_KEY == 'true'
         env:
-          KS: ${{ secrets.PHOUSE_KEYSTORE_B64 }}
+          KS: ${{ secrets.POCKETMOUSE_KEYSTORE_B64 }}
         run: |
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/phouse.jks"
-          echo "PHOUSE_KEYSTORE=$RUNNER_TEMP/phouse.jks" >> "$GITHUB_ENV"
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/pocketmouse.jks"
+          echo "POCKETMOUSE_KEYSTORE=$RUNNER_TEMP/pocketmouse.jks" >> "$GITHUB_ENV"
 
       - name: Build
         env:
-          PHOUSE_KEYSTORE_PASSWORD: ${{ secrets.PHOUSE_KEYSTORE_PASSWORD }}
-          PHOUSE_KEY_ALIAS: phouse
+          POCKETMOUSE_KEYSTORE_PASSWORD: ${{ secrets.POCKETMOUSE_KEYSTORE_PASSWORD }}
+          POCKETMOUSE_KEY_ALIAS: phouse  # alias inside the existing keystore
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
-      - run: cp app/build/outputs/apk/release/app-release.apk Phouse.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk PocketMouse.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Phouse-apk
-          path: Phouse.apk
+          name: PocketMouse-apk
+          path: PocketMouse.apk
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Phouse.apk
+          files: PocketMouse.apk
           generate_release_notes: true
 
   desktop:
@@ -66,19 +66,19 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build PhouseDesktop.exe
+      - name: Build PocketMouseDesktop.exe
         working-directory: desktop
         run: |
           pip install pyinstaller qrcode cryptography
-          pyinstaller --onefile --windowed --name PhouseDesktop --icon phouse.ico --add-data "static;static" --add-data "phouse.ico;." --collect-submodules qrcode phouse.py
+          pyinstaller --onefile --windowed --name PocketMouseDesktop --icon pocketmouse.ico --add-data "static;static" --add-data "pocketmouse.ico;." --collect-submodules qrcode pocketmouse.py
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PhouseDesktop-exe
-          path: desktop/dist/PhouseDesktop.exe
+          name: PocketMouseDesktop-exe
+          path: desktop/dist/PocketMouseDesktop.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: desktop/dist/PhouseDesktop.exe
+          files: desktop/dist/PocketMouseDesktop.exe

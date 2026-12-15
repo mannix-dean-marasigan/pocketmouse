@@ -1,29 +1,29 @@
-# Phouse — your phone is a Bluetooth mouse
+# PocketMouse — your phone is a Bluetooth mouse
 
 Turn any Android phone into a **Bluetooth mouse, keyboard and media remote**.
 **Nothing to install on the computer.** It pairs like a normal Bluetooth mouse with
 Windows, Mac, Linux, Chromebooks and smart TVs.
 
-**[⬇ Download Phouse.apk](https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/Phouse.apk)** · [Website](https://mannix-dean-marasigan.github.io/phouse/)
+**[⬇ Download PocketMouse.apk](https://github.com/mannix-dean-marasigan/pocketmouse/releases/latest/download/PocketMouse.apk)** · [Website](https://mannix-dean-marasigan.github.io/pocketmouse/)
 
 ## Setup (1 minute)
 
-1. Install `Phouse.apk` on your phone. If Android asks, allow installing from your browser or file app.
-2. Open Phouse → **Connect** → **Pair a new computer**.
+1. Install `PocketMouse.apk` on your phone. If Android asks, allow installing from your browser or file app.
+2. Open PocketMouse → **Connect** → **Pair a new computer**.
 3. On the computer, open **Bluetooth settings → Add device**, pick your phone, and confirm the code.
 
-Next time, just open Phouse. It reconnects to the last computer automatically.
+Next time, just open PocketMouse. It reconnects to the last computer automatically.
 
 ## iPhone (Wi-Fi mode)
 
 iOS doesn't let apps act as a Bluetooth mouse, so iPhones connect over Wi-Fi instead:
 
-1. On the Windows PC, download and open **[PhouseDesktop.exe](https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/PhouseDesktop.exe)**.
+1. On the Windows PC, download and open **[PocketMouseDesktop.exe](https://github.com/mannix-dean-marasigan/pocketmouse/releases/latest/download/PocketMouseDesktop.exe)**.
    If SmartScreen warns, click *More info → Run anyway*, then *Allow* on the firewall prompt.
-2. Scan the QR code in the Phouse window with the iPhone camera (same Wi-Fi).
+2. Scan the QR code in the PocketMouse window with the iPhone camera (same Wi-Fi).
 3. First time only: Safari warns about the certificate. Tap *Show Details → visit this website*, then *Tap to start*.
 
-Mac/Linux: `pip install cryptography qrcode pynput` then `python desktop/phouse.py`.
+Mac/Linux: `pip install cryptography qrcode pynput` then `python desktop/pocketmouse.py`.
 Wi-Fi mode also works with Android phones.
 
 ## Modes

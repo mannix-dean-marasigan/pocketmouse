@@ -1,4 +1,4 @@
-package app.phouse.mouse
+package app.pocketmouse
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -32,9 +32,9 @@ class HidMouse(context: Context, private val listener: Listener) {
 
     private val ctx = context.applicationContext
     val adapter: BluetoothAdapter? = ctx.getSystemService(BluetoothManager::class.java)?.adapter
-    private val prefs = ctx.getSharedPreferences("phouse", Context.MODE_PRIVATE)
+    private val prefs = ctx.getSharedPreferences("pocketmouse", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
-    private val thread = HandlerThread("phouse-hid").apply { start() }
+    private val thread = HandlerThread("pocketmouse-hid").apply { start() }
     private val io = Handler(thread.looper)
 
     private var hid: BluetoothHidDevice? = null
@@ -122,7 +122,7 @@ class HidMouse(context: Context, private val listener: Listener) {
 
     private fun register() {
         val sdp = BluetoothHidDeviceAppSdpSettings(
-            "Phouse", "Phone mouse and keyboard", "Phouse",
+            "PocketMouse", "Phone mouse and keyboard", "PocketMouse",
             BluetoothHidDevice.SUBCLASS1_COMBO, REPORT_MAP
         )
         val qos = BluetoothHidDeviceAppQosSettings(

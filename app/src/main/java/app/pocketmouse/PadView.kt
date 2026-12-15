@@ -1,4 +1,4 @@
-package app.phouse.mouse
+package app.pocketmouse
 
 import android.content.Context
 import android.graphics.Canvas

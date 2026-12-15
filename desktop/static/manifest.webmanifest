@@ -1,6 +1,6 @@
 {
-  "name": "Phouse",
-  "short_name": "Phouse",
+  "name": "PocketMouse",
+  "short_name": "PocketMouse",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "portrait",

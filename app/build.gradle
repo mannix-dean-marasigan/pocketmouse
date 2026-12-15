@@ -3,14 +3,14 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-def ks = System.getenv("PHOUSE_KEYSTORE")
+def ks = System.getenv("POCKETMOUSE_KEYSTORE")
 
 android {
-    namespace 'app.phouse.mouse'
+    namespace 'app.pocketmouse'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'app.phouse.mouse'
+        applicationId 'app.pocketmouse'
         minSdk 28            // BluetoothHidDevice needs Android 9
         targetSdk 34
         versionCode((System.getenv("VERSION_CODE") ?: "1").toInteger())
@@ -21,9 +21,9 @@ android {
         release {
             if (ks) {
                 storeFile file(ks)
-                storePassword System.getenv("PHOUSE_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("PHOUSE_KEY_ALIAS") ?: "phouse"
-                keyPassword System.getenv("PHOUSE_KEY_PASSWORD") ?: System.getenv("PHOUSE_KEYSTORE_PASSWORD")
+                storePassword System.getenv("POCKETMOUSE_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("POCKETMOUSE_KEY_ALIAS") ?: "pocketmouse"
+                keyPassword System.getenv("POCKETMOUSE_KEY_PASSWORD") ?: System.getenv("POCKETMOUSE_KEYSTORE_PASSWORD")
             }
         }
     }
