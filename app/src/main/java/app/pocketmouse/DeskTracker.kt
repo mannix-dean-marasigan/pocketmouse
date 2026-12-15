@@ -2,6 +2,7 @@ package app.pocketmouse
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -29,6 +30,8 @@ class DeskTracker(context: Context, private val listener: Listener) {
         /** Phone movement in grid pixels, already in screen directions (right = +x, away from you = -y). */
         fun onDeskMove(dx: Float, dy: Float)
         fun onDeskStatus(surface: Surface, fps: Int)
+        /** What the camera sees (96x96 grey), about 8 times a second. */
+        fun onDeskPreview(bitmap: Bitmap)
     }
 
     private val ctx = context.applicationContext
@@ -52,6 +55,14 @@ class DeskTracker(context: Context, private val listener: Listener) {
     @Volatile var running = false
         private set
 
+    /** Flashlight on/off; can be changed while running. */
+    var torch = true
+        set(v) { field = v; handler?.post { applyRequest() } }
+
+    private var requestBuilder: CaptureRequest.Builder? = null
+    private var hasFlash = false
+    private val pixels = IntArray(OpticalFlow.N * OpticalFlow.N)
+
     fun start() {
         if (running) return
         running = true
@@ -60,8 +71,13 @@ class DeskTracker(context: Context, private val listener: Listener) {
         handler = Handler(t.looper)
         report(Surface.STARTING, 0)
         try {
-            val id = manager.cameraIdList.firstOrNull {
+            // The desk is millimetres away: use the back camera that focuses closest (macro/ultra-wide
+            // on many phones), falling back to the first back camera.
+            val back = manager.cameraIdList.filter {
                 manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            }
+            val id = back.maxByOrNull {
+                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             } ?: return fail()
             val ch = manager.getCameraCharacteristics(id)
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
@@ -69,7 +85,12 @@ class DeskTracker(context: Context, private val listener: Listener) {
             val size = pickSize(map.getOutputSizes(ImageFormat.YUV_420_888) ?: return fail())
             val fps = pickFps(ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES))
             val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            val hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            hasFlash = manager.cameraIdList.any { cid ->
+                manager.getCameraCharacteristics(cid).let {
+                    it.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                        it.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                }
+            } && ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
             val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
             reader = r
@@ -84,11 +105,10 @@ class DeskTracker(context: Context, private val listener: Listener) {
                         override fun onConfigured(s: CameraCaptureSession) {
                             if (!running) { s.close(); return }
                             session = s
-                            val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                            requestBuilder = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                 addTarget(r.surface)
                                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                                if (hasFlash) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
                                 if (fps != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
                                 if (minFocus > 0f) {
                                     // Focus as close as the lens allows: the desk is millimetres away.
@@ -96,7 +116,7 @@ class DeskTracker(context: Context, private val listener: Listener) {
                                     set(CaptureRequest.LENS_FOCUS_DISTANCE, minFocus)
                                 }
                             }
-                            try { s.setRepeatingRequest(req.build(), null, handler) } catch (_: Exception) { fail() }
+                            applyRequest()
                         }
                         override fun onConfigureFailed(s: CameraCaptureSession) { fail() }
                     }, handler)
@@ -118,11 +138,18 @@ class DeskTracker(context: Context, private val listener: Listener) {
             try { session?.close() } catch (_: Exception) {}
             try { camera?.close() } catch (_: Exception) {}
             try { reader?.close() } catch (_: Exception) {}
-            session = null; camera = null; reader = null
+            session = null; camera = null; reader = null; requestBuilder = null
             t?.quitSafely()
         }
         handler = null; thread = null
         flow.reset()
+    }
+
+    private fun applyRequest() {
+        val b = requestBuilder ?: return
+        val s = session ?: return
+        b.set(CaptureRequest.FLASH_MODE, if (torch && hasFlash) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+        try { s.setRepeatingRequest(b.build(), null, handler) } catch (_: Exception) { fail() }
     }
 
     private fun fail() {
@@ -143,6 +170,7 @@ class DeskTracker(context: Context, private val listener: Listener) {
                 val (sx, sy) = rotate(-res.dx, -res.dy)
                 listener.onDeskMove(sx, sy)
             }
+            if (frames % 8 == 0) sendPreview()
             frames++
             val now = SystemClock.elapsedRealtime()
             if (windowStart == 0L) windowStart = now
@@ -156,6 +184,26 @@ class DeskTracker(context: Context, private val listener: Listener) {
         } finally {
             image.close()
         }
+    }
+
+    private var previewCount = 0
+    private fun sendPreview() {
+        val img = flow.image
+        val n = OpticalFlow.N
+        // Rotate to how the phone sees it, so the picture moves the same way as the phone.
+        for (yy in 0 until n) for (xx in 0 until n) {
+            val (sx, sy) = when ((sensorOrientation % 360 + 360) % 360) {
+                90 -> yy to (n - 1 - xx)
+                180 -> (n - 1 - xx) to (n - 1 - yy)
+                270 -> (n - 1 - yy) to xx
+                else -> xx to yy
+            }
+            val v = img[sy * n + sx].toInt().coerceIn(0, 255)
+            pixels[yy * n + xx] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val bmp = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
+        previewCount++
+        main.post { if (running) listener.onDeskPreview(bmp) }
     }
 
     /** Rotate a vector from camera-sensor axes to the phone's portrait screen axes. */

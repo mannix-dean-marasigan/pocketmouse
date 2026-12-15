@@ -25,6 +25,9 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.widget.ImageView
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -61,6 +64,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     // settings (cached; prefs hold the truth)
     private var mode = "desk"
     private var deskSens = 50
+    private var deskTorch = true
     private var airSens = 35; private var airDz = 15; private var airSmooth = 40; private var airAccel = 30
     private var tiltSens = 35; private var tiltDz = 30
     private var padSens = 45; private var padAccel = 50
@@ -104,6 +108,16 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         bindMouseButton(R.id.deskLeft, HidMouse.LEFT)
         bindMouseButton(R.id.deskRight, HidMouse.RIGHT)
         bindWheel(findViewById(R.id.deskWheel))
+        desk.torch = deskTorch
+        val light = findViewById<TextView>(R.id.deskLight)
+        fun showLight() { light.text = if (deskTorch) "🔦 Light on" else "🔦 Light off"; light.isSelected = deskTorch }
+        showLight()
+        light.setOnClickListener {
+            deskTorch = !deskTorch
+            prefs.edit().putBoolean("desk_torch", deskTorch).apply()
+            desk.torch = deskTorch
+            showLight(); buzz(it)
+        }
 
         modeTabs = mapOf("desk" to findViewById(R.id.modeDesk), "air" to findViewById(R.id.modeAir), "tilt" to findViewById(R.id.modeTilt), "pad" to findViewById(R.id.modePad))
         modeTabs.forEach { (m, v) -> v.setOnClickListener { setMode(m); buzz(it) } }
@@ -290,6 +304,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private fun loadSettings() {
         mode = prefs.getString("mode", "desk") ?: "desk"
         deskSens = prefs.getInt("desk_sens", 50)
+        deskTorch = prefs.getBoolean("desk_torch", true)
         airSens = prefs.getInt("air_sens", 35); airDz = prefs.getInt("air_dz", 15)
         airSmooth = prefs.getInt("air_smooth", 40); airAccel = prefs.getInt("air_accel", 30)
         tiltSens = prefs.getInt("tilt_sens", 35); tiltDz = prefs.getInt("tilt_dz", 30)
@@ -352,7 +367,13 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val pct: (Int) -> String = { "$it%" }
         val tenth: (Int) -> String = { String.format("%.1f", it / 10f) }
         when (mode) {
-            "desk" -> slider("Pointer speed", "desk_sens", deskSens, 100, { "$it" }) { deskSens = it }
+            "desk" -> {
+                slider("Pointer speed", "desk_sens", deskSens, 100, { "$it" }) { deskSens = it }
+                check("Flashlight (helps the camera see the desk)", "desk_torch", deskTorch) {
+                    deskTorch = it; desk.torch = it
+                    findViewById<TextView>(R.id.deskLight).let { l -> l.text = if (it) "🔦 Light on" else "🔦 Light off"; l.isSelected = it }
+                }
+            }
             "air" -> {
                 slider("Pointer speed", "air_sens", airSens, 100, { "$it" }) { airSens = it }
                 slider("Dead zone", "air_dz", airDz, 100, tenth) { airDz = it }
@@ -524,15 +545,22 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         if (mode != "desk") return
         val host = if (hid.host == null) "\n\nNot connected yet: tap Connect first." else ""
         deskStatus.setTextColor(getColor(if (surface == DeskTracker.Surface.TRACKING) R.color.dim else R.color.warn))
+        val dark = if (!deskTorch) " With the light off, the camera may be too dark: turn it on if tracking stops." else ""
         deskStatus.text = when (surface) {
             DeskTracker.Surface.STARTING -> "Starting the camera…"
             DeskTracker.Surface.TRACKING ->
-                "PALM REST\n\nLay the phone flat, screen up, top pointing away from you.\nSlide it like a mouse. Lift it to reposition.\n\n● Tracking · $fps fps$host"
+                "● Tracking · $fps fps\nPhone flat, screen up, top away from you. Slide it like a mouse; lift to reposition.$host"
             DeskTracker.Surface.PLAIN ->
-                "Can't see the desk texture.\n\nPut the phone flat on a mouse pad, wood, fabric or matte surface. Glass and glossy white don't work.$host"
+                "Can't see the desk texture.\nUse a mouse pad, wood, fabric or a matte surface. Glass and glossy white don't work.$dark$host"
             DeskTracker.Surface.NO_CAMERA ->
                 "The camera couldn't start. Close other camera apps, or use Air, Tilt or Pad mode."
         }
+    }
+
+    override fun onDeskPreview(bitmap: Bitmap) {
+        if (mode != "desk") return
+        // Nearest-neighbour scaling so you can see the real pixels the tracker uses.
+        findViewById<ImageView>(R.id.deskPreview).setImageDrawable(BitmapDrawable(resources, bitmap).apply { isFilterBitmap = false })
     }
 
     /** Scroll wheel: drag to scroll, tap for a middle click. */

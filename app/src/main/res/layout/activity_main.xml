@@ -92,18 +92,53 @@
             <TextView android:id="@+id/deskRight" style="@style/Btn" android:text="RIGHT" android:textSize="16sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/deskStatus"
+        <!-- palm rest: shows what the camera sees + tracking status -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginTop="10dp"
             android:layout_weight="0.45"
             android:background="@drawable/tabs_bg"
             android:gravity="center"
-            android:lineSpacingMultiplier="1.3"
-            android:padding="18dp"
-            android:textColor="@color/dim"
-            android:textSize="14sp" />
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/deskPreview"
+                    android:layout_width="96dp"
+                    android:layout_height="96dp"
+                    android:background="#000000"
+                    android:contentDescription="Camera view of the desk"
+                    android:scaleType="fitXY" />
+
+                <TextView
+                    android:id="@+id/deskLight"
+                    style="@style/Btn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="14dp"
+                    android:layout_weight="0"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="🔦 Light on" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/deskStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:lineSpacingMultiplier="1.25"
+                android:textColor="@color/dim"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <app.pocketmouse.PadView

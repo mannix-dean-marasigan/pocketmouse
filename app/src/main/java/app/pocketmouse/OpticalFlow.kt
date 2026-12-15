@@ -1,22 +1,30 @@
 package app.pocketmouse
 
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * What an optical mouse sensor does: compare each camera frame of the desk with the
  * previous one and report how far the texture moved.
  *
- * Frames are reduced to a 96x96 grey grid, high-pass filtered (so lighting changes
- * don't matter), then matched with a coarse-to-fine block search plus a sub-pixel fit.
+ * Frames are reduced to a 96x96 grey grid. The fixed flashlight glare and lens shading are
+ * learned and removed, the image is high-pass filtered, then matched with a coarse-to-fine
+ * block search centred on the predicted motion (so fast, smooth moves stay tracked),
+ * plus a sub-pixel fit.
  */
 class OpticalFlow {
 
     class Result(val dx: Float, val dy: Float, val ok: Boolean, val contrast: Float, val brightness: Float)
 
-    private val img = FloatArray(N * N)
+    /** Latest downsampled camera frame (0..255), for the on-screen preview. */
+    val image = FloatArray(N * N)
+    private val corr = FloatArray(N * N)
     private val tmp = FloatArray(N * N)
     private val smooth = FloatArray(N * N)
+    private val bg = FloatArray(N * N)
+    private var hasBg = false
     private var cur = FloatArray(N * N)
     private var prev = FloatArray(N * N)
     private var hasPrev = false
@@ -27,19 +35,30 @@ class OpticalFlow {
     private val sorted = FloatArray(coarseCosts.size)
     private val fine = FloatArray((2 * F + 1) * (2 * F + 1))
     private var lastBrightness = -1f
+    private var predX = 0f
+    private var predY = 0f
 
-    fun reset() { hasPrev = false; lastBrightness = -1f }
+    fun reset() { hasPrev = false; hasBg = false; lastBrightness = -1f; predX = 0f; predY = 0f }
 
     /** [y] is the camera's luminance plane. Returns the movement of the desk texture in grid pixels. */
     fun process(y: ByteArray, width: Int, height: Int, rowStride: Int): Result {
         downsample(y, width, height, rowStride)
-        boxBlur(img, smooth, 1)
-        boxBlur(smooth, tmp, 8)
         var mean = 0f
-        for (i in 0 until N * N) { cur[i] = smooth[i] - tmp[i]; mean += img[i] }
+        for (i in 0 until N * N) mean += image[i]
         mean /= N * N
+
+        // Remove the glare/shading that stays fixed to the camera (it would pin tracking at zero).
+        if (!hasBg) { boxBlur(image, bg, 16); hasBg = true }
+        var bgMean = 0f
+        for (i in 0 until N * N) bgMean += bg[i]
+        bgMean /= N * N
+        val scale = if (bgMean > 1e-3f) mean / bgMean else 1f
+        for (i in 0 until N * N) corr[i] = image[i] - bg[i] * scale
+
+        boxBlur(corr, smooth, 1)
+        boxBlur(smooth, tmp, 8)
         var sq = 0f
-        for (i in 0 until N * N) sq += cur[i] * cur[i]
+        for (i in 0 until N * N) { cur[i] = smooth[i] - tmp[i]; sq += cur[i] * cur[i] }
         val contrast = sqrt(sq / (N * N))
 
         // A sudden brightness jump means the phone was lifted: start over (like lifting a mouse).
@@ -48,14 +67,17 @@ class OpticalFlow {
 
         if (!hasPrev || lifted || contrast < MIN_CONTRAST) {
             swap(); hasPrev = contrast >= MIN_CONTRAST && !lifted
+            predX = 0f; predY = 0f
             return Result(0f, 0f, false, contrast, mean)
         }
 
-        // ---- coarse search on a 48x48 grid
+        // ---- coarse search on a 48x48 grid, centred on where we expect the texture to be
         half(cur, cur2); half(prev, prev2)
+        val cx = (predX / 2).roundToInt().coerceIn(-MAX_CENTER, MAX_CENTER)
+        val cy = (predY / 2).roundToInt().coerceIn(-MAX_CENTER, MAX_CENTER)
         var best = Float.MAX_VALUE; var bx = 0; var by = 0; var k = 0
-        for (sy in -R..R) for (sx in -R..R) {
-            val c = cost(cur2, prev2, H, sx, sy, R, H - R)
+        for (sy in cy - R..cy + R) for (sx in cx - R..cx + R) {
+            val c = cost(cur2, prev2, H, sx, sy, cx, cy, R)
             coarseCosts[k++] = c
             if (c < best) { best = c; bx = sx; by = sy }
         }
@@ -64,10 +86,10 @@ class OpticalFlow {
         val confidence = best / sorted[sorted.size / 2].coerceAtLeast(1e-6f)
 
         // ---- fine search on the full grid around the coarse answer
-        val lo = 2 * R + F; val hi = N - 2 * R - F
+        val fcx = 2 * bx; val fcy = 2 * by
         var fb = Float.MAX_VALUE; var fx = 0; var fy = 0
         for (sy in -F..F) for (sx in -F..F) {
-            val c = cost(cur, prev, N, 2 * bx + sx, 2 * by + sy, lo, hi)
+            val c = cost(cur, prev, N, fcx + sx, fcy + sy, fcx, fcy, F)
             fine[(sy + F) * (2 * F + 1) + sx + F] = c
             if (c < fb) { fb = c; fx = sx; fy = sy }
         }
@@ -76,12 +98,19 @@ class OpticalFlow {
         val oy = if (abs(fy) < F) parabola(f(fx, fy - 1), fb, f(fx, fy + 1)) else 0f
 
         swap()
-        val ok = confidence < MAX_CONFIDENCE
-        return if (ok) Result(2 * bx + fx + ox, 2 * by + fy + oy, true, contrast, mean)
-        else Result(0f, 0f, false, contrast, mean)
+        if (confidence >= MAX_CONFIDENCE) {
+            predX = 0f; predY = 0f
+            return Result(0f, 0f, false, contrast, mean)
+        }
+        val dx = fcx + fx + ox
+        val dy = fcy + fy + oy
+        predX = dx; predY = dy
+        // Learn the fixed glare only while moving: then the desk texture averages out and only the glare stays.
+        if (hypot(dx, dy) > 1f) for (i in 0 until N * N) bg[i] = bg[i] * 0.95f + image[i] * 0.05f
+        return Result(dx, dy, true, contrast, mean)
     }
 
-    private fun swap() { val t = prev; prev = cur; cur = t; }
+    private fun swap() { val t = prev; prev = cur; cur = t }
 
     private fun downsample(y: ByteArray, w: Int, h: Int, stride: Int) {
         val side = (minOf(w, h) * 0.9f).toInt()
@@ -95,7 +124,7 @@ class OpticalFlow {
                 val row = yy * stride
                 for (xx in bx until bx + k) s += y[row + xx].toInt() and 0xFF
             }
-            img[gy * N + gx] = s * inv
+            image[gy * N + gx] = s * inv
         }
     }
 
@@ -128,12 +157,17 @@ class OpticalFlow {
         }
     }
 
-    /** Sum of absolute differences between cur shifted by (sx,sy) and prev, over [lo,hi)². */
-    private fun cost(a: FloatArray, b: FloatArray, n: Int, sx: Int, sy: Int, lo: Int, hi: Int): Float {
+    /**
+     * Sum of absolute differences between `a` shifted by (sx,sy) and `b`. The compared window is
+     * the same for every shift of one search (centre cx,cy ± r), so the costs are comparable.
+     */
+    private fun cost(a: FloatArray, b: FloatArray, n: Int, sx: Int, sy: Int, cx: Int, cy: Int, r: Int): Float {
+        val lx = maxOf(0, r - cx); val hx = minOf(n, n - cx - r)
+        val ly = maxOf(0, r - cy); val hy = minOf(n, n - cy - r)
         var s = 0f
-        for (yy in lo until hi) {
+        for (yy in ly until hy) {
             val ra = (yy + sy) * n + sx; val rb = yy * n
-            for (xx in lo until hi) s += abs(a[ra + xx] - b[rb + xx])
+            for (xx in lx until hx) s += abs(a[ra + xx] - b[rb + xx])
         }
         return s
     }
@@ -144,10 +178,11 @@ class OpticalFlow {
     }
 
     companion object {
-        const val N = 96          // grid size
+        const val N = 96            // grid size
         private const val H = N / 2
-        private const val R = 10  // coarse search radius (= 20 grid px per frame)
-        private const val F = 2   // fine search radius
+        private const val R = 10    // coarse search radius around the prediction
+        private const val MAX_CENTER = 14 // furthest predicted centre (coarse px): up to half the view per frame
+        private const val F = 2     // fine search radius
         private const val MIN_CONTRAST = 0.25f
         private const val MAX_CONFIDENCE = 0.8f
     }
