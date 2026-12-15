@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def ks = System.getenv("PHOUSE_KEYSTORE")
+
+android {
+    namespace 'app.phouse.mouse'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.phouse.mouse'
+        minSdk 28            // BluetoothHidDevice needs Android 9
+        targetSdk 34
+        versionCode((System.getenv("VERSION_CODE") ?: "1").toInteger())
+        versionName((System.getenv("VERSION_NAME") ?: "dev").replaceFirst(/^v/, ""))
+    }
+
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("PHOUSE_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("PHOUSE_KEY_ALIAS") ?: "phouse"
+                keyPassword System.getenv("PHOUSE_KEY_PASSWORD") ?: System.getenv("PHOUSE_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    lint { checkReleaseBuilds false; abortOnError false }
+}

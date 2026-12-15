@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phouse: turn your phone into a Bluetooth mouse</title>
+<meta name="description" content="Free Android app that turns your phone into a Bluetooth mouse, keyboard and media remote. Nothing to install on your computer.">
+<meta name="theme-color" content="#0b0d12">
+<meta property="og:title" content="Phouse: your phone is a Bluetooth mouse">
+<meta property="og:description" content="Point, tilt or swipe. Pairs like a normal Bluetooth mouse. Nothing to install on the computer.">
+<link rel="icon" href="icon.svg">
+<style>
+  :root{--bg:#0b0d12;--panel:#141821;--panel2:#1b2130;--line:#252d3c;--text:#e8ecf3;--dim:#8a93a6;--accent:#5b8cff;--ok:#3ddc97}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  a{color:var(--accent)}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 22px}
+  nav{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;color:var(--text);text-decoration:none}
+  .brand img{width:34px;height:34px}
+  nav .links a{color:var(--dim);text-decoration:none;margin-left:22px;font-size:15px}
+  nav .links a:hover{color:var(--text)}
+
+  .hero{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center;padding:50px 0 70px}
+  h1{font-size:clamp(36px,6vw,62px);line-height:1.05;margin:0 0 18px;letter-spacing:-1.5px}
+  h1 span{background:linear-gradient(90deg,#8fb0ff,#5b8cff 50%,#3ddc97);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{font-size:19px;color:var(--dim);margin:0 0 30px;max-width:520px}
+  .cta{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+  .btn{display:inline-flex;align-items:center;gap:10px;padding:16px 26px;border-radius:16px;font-weight:700;text-decoration:none;font-size:17px}
+  .btn.primary{background:var(--accent);color:#fff;box-shadow:0 12px 34px #5b8cff55}
+  .btn.primary:hover{transform:translateY(-1px)}
+  .btn.ghost{border:1px solid var(--line);color:var(--text);background:var(--panel)}
+  .btn svg{width:20px;height:20px}
+  .small{color:var(--dim);font-size:13.5px;margin-top:14px}
+
+  /* phone mockup */
+  .phone{justify-self:center;width:270px;height:550px;border-radius:42px;background:#05070a;border:2px solid #2a3242;padding:14px;box-shadow:0 40px 80px #0009, 0 0 0 8px #10141c}
+  .screen{height:100%;border-radius:30px;background:var(--bg);padding:16px 12px;display:flex;flex-direction:column;gap:9px;overflow:hidden}
+  .st{font-size:11px;color:var(--ok)}
+  .tabs{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:3px}
+  .tabs i{flex:1;text-align:center;font-style:normal;font-size:12px;font-weight:700;color:var(--dim);padding:5px 0;border-radius:8px}
+  .tabs i.on{background:var(--accent);color:#fff}
+  .pad{flex:1;border-radius:16px;border:1px solid var(--line);position:relative;overflow:hidden;
+    background:repeating-linear-gradient(0deg,transparent 0 23px,#ffffff08 23px 24px),repeating-linear-gradient(90deg,transparent 0 23px,#ffffff08 23px 24px),var(--panel)}
+  .pad::after{content:"";position:absolute;right:0;top:0;bottom:0;width:34px;border-left:1px solid var(--line)}
+  .dot{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 16px var(--accent);left:40%;top:45%;animation:wander 6s ease-in-out infinite}
+  @keyframes wander{0%,100%{transform:translate(0,0)}25%{transform:translate(50px,-60px)}50%{transform:translate(-40px,-20px)}75%{transform:translate(20px,70px)}}
+  .mbs{display:grid;grid-template-columns:1fr 30px 1fr;gap:6px;height:74px}
+  .mbs i{background:var(--panel2);border:1px solid var(--line);border-radius:13px;font-style:normal;font-size:11px;font-weight:700;color:var(--dim);display:grid;place-items:center}
+  .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .tools i{height:30px;border-radius:9px;background:var(--panel2);border:1px solid var(--line)}
+
+  section{padding:60px 0}
+  h2{font-size:34px;margin:0 0 10px;letter-spacing:-.5px}
+  .sub{color:var(--dim);margin:0 0 34px}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:s}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:24px}
+  .steps .card::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;margin-bottom:14px}
+  .card h3{margin:0 0 6px;font-size:18px}
+  .card p{margin:0;color:var(--dim);font-size:15px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .ico{font-size:26px;margin-bottom:10px}
+  details{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 20px;margin-bottom:10px}
+  summary{cursor:pointer;font-weight:600}
+  details p{color:var(--dim);margin:10px 0 0}
+  footer{border-top:1px solid var(--line);padding:30px 0 50px;color:var(--dim);font-size:14px}
+  .band{background:linear-gradient(135deg,#17213d,#0f1424);border:1px solid var(--line);border-radius:28px;padding:44px;text-align:center}
+
+  @media (max-width:820px){
+    .hero{grid-template-columns:1fr;padding-top:20px;text-align:center}
+    .lead{margin-inline:auto}.cta{justify-content:center}
+    .steps,.grid{grid-template-columns:1fr}
+    nav .links a:not(.gh){display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><img src="icon.svg" alt="">Phouse</a>
+    <div class="links"><a href="#how">How it works</a><a href="#faq">FAQ</a><a class="gh" id="ghLink" href="https://github.com/mannix-dean-marasigan/phouse">GitHub</a></div>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <h1>Your phone is a <span>Bluetooth mouse.</span></h1>
+      <p class="lead">Point it like a laser pointer, tilt it, or swipe it like a touchpad. Phouse pairs like any Bluetooth mouse, so there's <b>nothing to install on your computer</b>.</p>
+      <div class="cta">
+        <a class="btn primary dl" href="https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/Phouse.apk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          Download for Android
+        </a>
+        <a class="btn ghost" href="#how">How it works</a>
+      </div>
+      <div class="small">Free &amp; open source · Android 9+ · <span id="ver">latest version</span></div>
+    </div>
+    <div class="phone" aria-hidden="true">
+      <div class="screen">
+        <div class="st">● Connected to LAPTOP</div>
+        <div class="tabs"><i class="on">Air</i><i>Tilt</i><i>Pad</i></div>
+        <div class="pad"><div class="dot"></div></div>
+        <div class="mbs"><i>LEFT</i><i></i><i>RIGHT</i></div>
+        <div class="tools"><i></i><i></i><i></i><i></i></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section id="how"><div class="wrap">
+  <h2>Set up in a minute</h2>
+  <p class="sub">No Wi-Fi, no computer app, no cables.</p>
+  <div class="steps">
+    <div class="card"><h3>Install the app</h3><p>Download <b>Phouse.apk</b> on your phone and open it. If Android asks, allow installing apps from your browser.</p></div>
+    <div class="card"><h3>Make your phone visible</h3><p>In Phouse, tap <b>Connect → Pair a new computer</b>.</p></div>
+    <div class="card"><h3>Pair from your computer</h3><p>Open <b>Bluetooth settings → Add device</b>, choose your phone and confirm the code. Done. Next time it reconnects on its own.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Three ways to point</h2>
+  <p class="sub">Switch any time with one tap.</p>
+  <div class="grid">
+    <div class="card"><div class="ico">🎯</div><h3>Air mouse</h3><p>Aim with the gyroscope like a presentation remote. Works held flat or upright.</p></div>
+    <div class="card"><div class="ico">🕹️</div><h3>Tilt</h3><p>Tilt the phone and the cursor glides; the further you tilt, the faster it goes.</p></div>
+    <div class="card"><div class="ico">👆</div><h3>Touchpad</h3><p>Drag, tap to click, two-finger tap to right-click, two-finger swipe to scroll.</p></div>
+    <div class="card"><div class="ico">⌨️</div><h3>Keyboard</h3><p>Type on the computer with your phone keyboard. Arrows, Esc, Tab and Win keys included.</p></div>
+    <div class="card"><div class="ico">🎵</div><h3>Media remote</h3><p>Play/pause, skip tracks and change the volume from the couch.</p></div>
+    <div class="card"><div class="ico">💻</div><h3>Works everywhere</h3><p>Windows, Mac, Linux, Chromebooks, Android TV: anything that accepts a Bluetooth mouse.</p></div>
+  </div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <h2>FAQ</h2>
+  <details><summary>Do I need to install anything on my computer?</summary><p>No. Your phone shows up as a standard Bluetooth mouse and keyboard, so the computer uses its built-in drivers.</p></details>
+  <details><summary>Does it work on iPhone?</summary><p>Not yet. iOS doesn't allow apps to act as a Bluetooth mouse. Phouse is Android only (Android 9 or newer).</p></details>
+  <details><summary>The app says my phone isn't supported.</summary><p>A few phone makers turn off the Bluetooth "HID device" feature that Phouse needs. There's nothing the app can do about that on those phones.</p></details>
+  <details><summary>Android warns about installing the APK.</summary><p>Phouse isn't on the Play Store yet, so Android asks you to allow installs from your browser or file manager. The app is open source; you can read every line on GitHub.</p></details>
+  <details><summary>The cursor drifts in Air mode.</summary><p>Lay the phone still and tap <b>Calibrate</b>. You can also raise the dead zone in settings or turn on "Move only while touching the pad".</p></details>
+</div></section>
+
+<div class="wrap">
+  <div class="band">
+    <h2>Ready to try it?</h2>
+    <p class="sub">Free, open source, and about 1 MB.</p>
+    <a class="btn primary dl" href="https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/Phouse.apk">Download Phouse.apk</a>
+  </div>
+  <footer>Phouse is open source under the MIT license · Inspired by <a href="https://github.com/jmagine/Phouse">Phouse (2016)</a> · <a id="ghLink2" href="https://github.com/mannix-dean-marasigan/phouse">Source code</a></footer>
+</div>
+
+<script>
+// Show the latest version number from GitHub releases.
+(async () => {
+  const repo = document.getElementById("ghLink").href.replace("https://github.com/", "");
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+    if (r.ok) { const j = await r.json(); document.getElementById("ver").textContent = j.tag_name; }
+  } catch {}
+})();
+</script>
+</body>
+</html>
