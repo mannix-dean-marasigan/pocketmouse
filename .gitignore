@@ -6,3 +6,7 @@ local.properties
 *.jks
 *.keystore
 signing/
+desktop/build/
+desktop/dist/
+*.spec
+__pycache__/

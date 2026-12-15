@@ -14,6 +14,18 @@ Windows, Mac, Linux, Chromebooks and smart TVs.
 
 Next time, just open Phouse. It reconnects to the last computer automatically.
 
+## iPhone (Wi-Fi mode)
+
+iOS doesn't let apps act as a Bluetooth mouse, so iPhones connect over Wi-Fi instead:
+
+1. On the Windows PC, download and open **[PhouseDesktop.exe](https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/PhouseDesktop.exe)**.
+   If SmartScreen warns, click *More info → Run anyway*, then *Allow* on the firewall prompt.
+2. Scan the QR code in the Phouse window with the iPhone camera (same Wi-Fi).
+3. First time only: Safari warns about the certificate. Tap *Show Details → visit this website*, then *Tap to start*.
+
+Mac/Linux: `pip install cryptography qrcode pynput` then `python desktop/phouse.py`.
+Wi-Fi mode also works with Android phones.
+
 ## Modes
 
 | Mode | How it works |
@@ -30,7 +42,7 @@ Speed, dead zone, smoothing, acceleration and invert are all adjustable.
 
 - Android 9 or newer with Bluetooth. A few phone makers disable the "HID device" feature; the app tells you if yours does.
 - A computer, tablet or TV with Bluetooth.
-- iPhone isn't supported: iOS doesn't let apps act as a Bluetooth mouse.
+- iPhone: use Wi-Fi mode (above) with the desktop app.
 
 ## Build it yourself
 

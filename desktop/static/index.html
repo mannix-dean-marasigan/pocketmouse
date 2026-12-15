@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>Phouse</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#141821; --panel2:#1b2130; --line:#252d3c;
+    --text:#e8ecf3; --dim:#8a93a6; --accent:#5b8cff; --accent2:#8fb0ff;
+    --ok:#3ddc97; --warn:#ffb547; --bad:#ff5d6c; --r:18px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+  #app{position:fixed;inset:0;display:flex;flex-direction:column;gap:10px;
+    padding:max(10px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+
+  /* header */
+  header{display:flex;align-items:center;gap:10px}
+  #status{display:flex;align-items:center;gap:7px;min-width:0;flex:1;color:var(--dim);font-size:13px}
+  #status .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:none;transition:background .2s}
+  #status.on .dot{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  #status.wait .dot{background:var(--warn)}
+  #statusText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #lat{font-variant-numeric:tabular-nums;opacity:.7}
+  #modes{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px}
+  #modes button{padding:7px 13px;border-radius:9px;font-weight:600;font-size:14px;color:var(--dim)}
+  #modes button.sel{background:var(--accent);color:#fff}
+  .icon-btn{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
+    background:var(--panel);border:1px solid var(--line)}
+  .icon-btn svg{width:20px;height:20px;stroke:var(--text);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  /* pad */
+  #pad{position:relative;flex:1;min-height:140px;border-radius:var(--r);overflow:hidden;touch-action:none;
+    background:
+      radial-gradient(circle at 50% 45%,#1a2132 0,transparent 70%),
+      repeating-linear-gradient(0deg,transparent 0 31px,#ffffff08 31px 32px),
+      repeating-linear-gradient(90deg,transparent 0 31px,#ffffff08 31px 32px),var(--panel);
+    border:1px solid var(--line)}
+  #pad.touching{border-color:var(--accent)}
+  #hint{position:absolute;left:0;right:56px;top:50%;transform:translateY(-50%);text-align:center;
+    color:var(--dim);font-size:13px;padding:0 20px;pointer-events:none;line-height:1.6}
+  #hint b{color:var(--text);font-size:17px;display:block;margin-bottom:4px;letter-spacing:.3px}
+  #reticle{position:absolute;left:calc(50% - 28px);top:50%;width:0;height:0;pointer-events:none}
+  #reticle i{position:absolute;width:14px;height:14px;margin:-7px;border-radius:50%;
+    background:var(--accent);box-shadow:0 0 18px var(--accent);opacity:.0;transition:opacity .3s}
+  #pad.moving #reticle i{opacity:.9}
+  #scroll{position:absolute;right:0;top:0;bottom:0;width:52px;border-left:1px solid var(--line);
+    background:repeating-linear-gradient(0deg,transparent 0 13px,#ffffff10 13px 14px);touch-action:none;
+    display:flex;align-items:center;justify-content:center}
+  #scroll span{writing-mode:vertical-rl;font-size:11px;letter-spacing:3px;color:var(--dim);text-transform:uppercase}
+  #scroll.active{background-color:#5b8cff22}
+
+  /* buttons */
+  #buttons{display:grid;grid-template-columns:1fr 54px 1fr;gap:8px;height:clamp(84px,15vh,130px)}
+  .mb{border-radius:var(--r);background:var(--panel2);border:1px solid var(--line);touch-action:none;
+    font-weight:700;letter-spacing:1px;color:var(--dim);font-size:13px;transition:background .08s,transform .08s}
+  .mb.down{background:var(--accent);color:#fff;transform:scale(.98)}
+  .mb.mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+  .mb.mid::before{content:"";width:6px;height:22px;border-radius:3px;background:currentColor;opacity:.6}
+
+  #tools{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .tool{height:46px;border-radius:14px;background:var(--panel);border:1px solid var(--line);
+    font-size:13px;font-weight:600;color:var(--dim);display:flex;align-items:center;justify-content:center;gap:6px}
+  .tool svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .tool.on{color:#fff;background:var(--accent);border-color:var(--accent)}
+  #keys{display:none;grid-template-columns:repeat(7,1fr);gap:6px}
+  #keys.show{display:grid}
+  #keys button{height:40px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);font-size:13px;font-weight:600}
+  #keys button:active{background:var(--accent)}
+  #media{display:none;grid-template-columns:repeat(6,1fr);gap:6px}
+  #media.show{display:grid}
+  #media button{height:40px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);font-size:16px}
+  #media button:active{background:var(--accent)}
+  #kbdInput{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+
+  /* sheet */
+  #sheet{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;z-index:10}
+  #sheet[hidden]{display:none}
+  #sheet .card{width:100%;max-height:85%;overflow:auto;background:var(--panel);border-top:1px solid var(--line);
+    border-radius:22px 22px 0 0;padding:18px 18px max(18px,env(safe-area-inset-bottom))}
+  #sheet h2{margin:0 0 4px;font-size:18px}
+  #sheet .sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+  .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .row label{flex:1}
+  .row output{width:48px;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+  .row input[type=range]{flex:1.4;accent-color:var(--accent)}
+  .row input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
+  .row[data-modes]{display:none}
+  #done{margin-top:16px;width:100%;height:48px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700}
+
+  /* start overlay */
+  #start{position:fixed;inset:0;z-index:20;background:radial-gradient(circle at 50% 30%,#1a2342,var(--bg) 70%);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px;text-align:center;gap:14px}
+  #start[hidden]{display:none}
+  #start .logo{width:84px;height:84px}
+  #start h1{margin:0;font-size:30px;letter-spacing:.5px}
+  #start p{margin:0;color:var(--dim);max-width:320px}
+  #go{margin-top:12px;padding:16px 40px;border-radius:16px;background:var(--accent);color:#fff;font-weight:700;font-size:17px;
+    box-shadow:0 10px 30px #5b8cff55}
+  #startWarn{color:var(--warn);font-size:13px}
+
+  #toast{position:fixed;left:50%;top:max(60px,calc(env(safe-area-inset-top) + 50px));transform:translate(-50%,-10px);
+    background:#000d;border:1px solid var(--line);padding:9px 16px;border-radius:12px;font-size:14px;
+    opacity:0;pointer-events:none;transition:.2s;z-index:30;max-width:90%;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="status"><span class="dot"></span><span id="statusText">Offline</span><span id="lat"></span></div>
+    <nav id="modes">
+      <button data-mode="air">Air</button><button data-mode="tilt">Tilt</button><button data-mode="pad">Pad</button>
+    </nav>
+    <button class="icon-btn" id="gear" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    </button>
+  </header>
+
+  <main id="pad">
+    <div id="hint"></div>
+    <div id="reticle"><i></i></div>
+    <div id="scroll"><span>Scroll</span></div>
+  </main>
+
+  <section id="buttons">
+    <button class="mb" data-b="l">LEFT</button>
+    <button class="mb mid" data-b="m" aria-label="Middle click"></button>
+    <button class="mb" data-b="r">RIGHT</button>
+  </section>
+
+  <section id="keys">
+    <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="left">←</button>
+    <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="right">→</button><button data-k="enter">⏎</button>
+  </section>
+  <section id="media">
+    <button data-k="prev" aria-label="Previous">⏮</button><button data-k="play" aria-label="Play/pause">⏯</button>
+    <button data-k="next" aria-label="Next">⏭</button><button data-k="voldown" aria-label="Volume down">🔉</button>
+    <button data-k="volup" aria-label="Volume up">🔊</button><button data-k="mute" aria-label="Mute">🔇</button>
+  </section>
+
+  <section id="tools">
+    <button class="tool" id="recenter"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span>Center</span></button>
+    <button class="tool" id="drag"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Hold</span></button>
+    <button class="tool" id="kbd"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h0M10 10h0M14 10h0M18 10h0M7 14h10"/></svg><span>Keys</span></button>
+    <button class="tool" id="mediaBtn"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Media</span></button>
+  </section>
+  <form id="kbdForm" autocomplete="off"><input id="kbdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter"></form>
+</div>
+
+<div id="sheet" hidden>
+  <div class="card">
+    <h2>Settings</h2>
+    <div class="sub" id="sheetSub"></div>
+    <div class="row" data-modes="air tilt pad"><label for="sens">Pointer speed</label><input type="range" id="sens" min="1" max="100"><output id="sensOut"></output></div>
+    <div class="row" data-modes="air tilt"><label for="dz">Dead zone</label><input type="range" id="dz" min="0" max="100"><output id="dzOut"></output></div>
+    <div class="row" data-modes="air"><label for="smooth">Smoothing</label><input type="range" id="smooth" min="0" max="90"><output id="smoothOut"></output></div>
+    <div class="row" data-modes="air pad"><label for="accel">Acceleration</label><input type="range" id="accel" min="0" max="100"><output id="accelOut"></output></div>
+    <div class="row" data-modes="air tilt"><label for="clutch">Move only while touching pad</label><input type="checkbox" id="clutch"></div>
+    <div class="row" data-modes="air tilt pad"><label for="invX">Invert X</label><input type="checkbox" id="invX"></div>
+    <div class="row" data-modes="air tilt pad"><label for="invY">Invert Y</label><input type="checkbox" id="invY"></div>
+    <div class="row" data-modes="air tilt pad"><label for="natural">Natural scrolling</label><input type="checkbox" id="natural"></div>
+    <div class="row" data-modes="air tilt pad"><label for="haptics">Vibrate on click</label><input type="checkbox" id="haptics"></div>
+    <button id="done">Done</button>
+  </div>
+</div>
+
+<div id="start">
+  <svg class="logo" viewBox="0 0 64 64"><rect x="16" y="4" width="32" height="56" rx="8" fill="#1b2130" stroke="#5b8cff" stroke-width="3"/><path d="M16 26h32M32 4v22" stroke="#5b8cff" stroke-width="3"/><circle cx="32" cy="42" r="4" fill="#5b8cff"/></svg>
+  <h1>Phouse</h1>
+  <p>Your phone is the mouse. Point it, tilt it, or use it as a touchpad.</p>
+  <button id="go">Tap to start</button>
+  <div id="startWarn"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+"use strict";
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const soft = (v, dz) => Math.sign(v) * Math.max(0, Math.abs(v) - dz); // dead zone without a jump
+
+/* ---------------- settings ---------------- */
+const DEFAULTS = {
+  mode: "air",
+  air:  { sens: 35, dz: 15, smooth: 40, accel: 30 },
+  tilt: { sens: 35, dz: 30 },
+  pad:  { sens: 45, accel: 50 },
+  clutch: false, invX: false, invY: false, natural: true, haptics: true,
+};
+let S;
+try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.phouse || "{}")); }
+catch { S = structuredClone(DEFAULTS); }
+for (const m of ["air", "tilt", "pad"]) S[m] = Object.assign({}, DEFAULTS[m], S[m]);
+const save = () => localStorage.phouse = JSON.stringify(S);
+
+/* ---------------- token ---------------- */
+const qs = new URLSearchParams(location.search);
+if (qs.get("k")) localStorage.phouseToken = qs.get("k");
+const TOKEN = localStorage.phouseToken || "";
+
+/* ---------------- ui helpers ---------------- */
+let toastT;
+function toast(msg, ms = 1800) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms);
+}
+const buzz = (ms = 12) => S.haptics && navigator.vibrate && navigator.vibrate(ms);
+
+function setStatus(state, text) {
+  const s = $("#status"); s.className = state; $("#statusText").textContent = text;
+  if (state !== "on") $("#lat").textContent = "";
+}
+
+/* ---------------- connection ---------------- */
+let ws = null, retry = 0, mx = 0, my = 0;
+function connect() {
+  if (!TOKEN) { setStatus("", "Open the link printed by the server"); return; }
+  setStatus("wait", "Connecting…");
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?k=${encodeURIComponent(TOKEN)}`);
+  ws.onopen = () => { retry = 0; setStatus("on", "Connected"); send("hello"); ping(); };
+  ws.onmessage = e => {
+    const [cmd, ...rest] = e.data.split(" "); const arg = rest.join(" ");
+    if (cmd === "p") $("#lat").textContent = Math.round(performance.now() - +arg) + " ms";
+    if (cmd === "hello") { try { setStatus("on", JSON.parse(arg).host); } catch {} }
+  };
+  ws.onclose = () => {
+    ws = null; setStatus("", "Disconnected – retrying");
+    setTimeout(connect, Math.min(5000, 400 * 2 ** retry++));
+  };
+}
+const live = () => ws && ws.readyState === 1;
+function send(line) {
+  if (!live()) return;
+  flushMove();
+  ws.send(line);
+}
+function queueMove(dx, dy) {
+  mx += S.invX ? -dx : dx;
+  my += S.invY ? -dy : dy;
+}
+function flushMove() {
+  if ((Math.abs(mx) > 0.01 || Math.abs(my) > 0.01) && live()) {
+    ws.send(`m ${mx.toFixed(2)} ${my.toFixed(2)}`);
+    feedback(mx, my);
+  }
+  mx = my = 0;
+}
+function ping() { if (live()) { ws.send("p " + performance.now().toFixed(0)); } }
+setInterval(ping, 2000);
+
+/* reticle shows motion direction so you can feel what the sensors do */
+let rx = 0, ry = 0, movingT;
+function feedback(dx, dy) {
+  rx = clamp(rx * 0.7 + dx * 1.2, -60, 60); ry = clamp(ry * 0.7 + dy * 1.2, -60, 60);
+  $("#reticle i").style.transform = `translate(${rx}px,${ry}px)`;
+  $("#pad").classList.add("moving");
+  clearTimeout(movingT); movingT = setTimeout(() => { $("#pad").classList.remove("moving"); rx = ry = 0; }, 250);
+}
+
+/* ---------------- sensors ---------------- */
+let up = [0, 0, 1];               // gravity "up" in device frame (from orientation)
+let ori = null, cal = null;       // last deviceorientation {beta,gamma}; tilt calibration
+let fx = 0, fy = 0;               // smoothed air rates
+let sensorSeen = false;
+let touching = false;             // any finger on pad (for clutch)
+
+addEventListener("deviceorientation", e => {
+  if (e.beta == null) return;
+  sensorSeen = true;
+  const b = e.beta * Math.PI / 180, g = (e.gamma || 0) * Math.PI / 180;
+  // Earth "up" expressed in device axes. Makes Air mode work no matter how you hold the phone.
+  up = [-Math.cos(b) * Math.sin(g), Math.sin(b), Math.cos(b) * Math.cos(g)];
+  ori = { beta: e.beta, gamma: e.gamma || 0 };
+  if (!cal) cal = { ...ori };
+});
+
+addEventListener("devicemotion", e => {
+  const r = e.rotationRate;
+  if (!r || r.alpha == null) return;
+  sensorSeen = true;
+  if (S.mode !== "air" || (S.clutch && !touching)) { fx = fy = 0; return; }
+  let dt = e.interval || 16;
+  dt = dt > 1 ? dt / 1000 : dt;                // ms on Chrome, seconds on old Safari
+  dt = Math.min(dt, 0.05);
+  // angular velocity (deg/s) about device x, y, z
+  const wx = r.beta, wy = r.gamma, wz = r.alpha;
+  const yaw = wx * up[0] + wy * up[1] + wz * up[2]; // turning left/right around gravity
+  const pitch = wx;                                   // pointing up/down
+  const P = S.air, dz = P.dz / 10;                    // 0..10 deg/s
+  const k = P.smooth / 100;
+  fx = fx * k + soft(-yaw, dz) * (1 - k);
+  fy = fy * k + soft(-pitch, dz) * (1 - k);
+  const speed = Math.hypot(fx, fy);
+  const gain = P.sens * 1.2 * (1 + (P.accel / 100) * Math.min(speed, 400) / 60);
+  queueMove(fx * dt * gain, fy * dt * gain);
+});
+
+/* tilt = joystick: tilt angle sets cursor speed (like the original Phouse) */
+let lastT = performance.now();
+function loop(t) {
+  const dt = Math.min((t - lastT) / 1000, 0.05); lastT = t;
+  if (S.mode === "tilt" && ori && cal && !(S.clutch && !touching)) {
+    const dz = S.tilt.dz / 10; // 0..10 deg
+    let gx = ori.gamma - cal.gamma, gy = ori.beta - cal.beta;
+    const sx = soft(gx, dz), sy = soft(gy, dz);
+    const f = v => Math.sign(v) * Math.abs(v) ** 1.4;
+    const gain = S.tilt.sens * 0.22;
+    queueMove(f(sx) * gain * dt, f(sy) * gain * dt);
+  }
+  flushMove();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------------- pad gestures ---------------- */
+const pad = $("#pad");
+const pts = new Map();
+let gesture = null; // {start, maxFingers, moved, lastMid}
+function mid() {
+  let x = 0, y = 0; for (const p of pts.values()) { x += p.x; y += p.y; }
+  return { x: x / pts.size, y: y / pts.size };
+}
+pad.addEventListener("pointerdown", e => {
+  if (e.target.closest("#scroll")) return;
+  pad.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+  if (!gesture) gesture = { start: e.timeStamp, maxFingers: 0, moved: 0 };
+  gesture.maxFingers = Math.max(gesture.maxFingers, pts.size);
+  gesture.lastMid = mid();
+  touching = true; pad.classList.add("touching");
+});
+pad.addEventListener("pointermove", e => {
+  const p = pts.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y, dtm = Math.max(1, e.timeStamp - p.t);
+  p.x = e.clientX; p.y = e.clientY; p.t = e.timeStamp;
+  if (pts.size === 1) {
+    gesture.moved += Math.hypot(dx, dy);
+    if (S.mode === "pad") {
+      const v = Math.hypot(dx, dy) / dtm; // px per ms
+      const gain = S.pad.sens / 25 * (1 + (S.pad.accel / 100) * Math.min(v, 3) * 1.5);
+      queueMove(dx * gain, dy * gain);
+    }
+  } else if (pts.size === 2) {
+    const m = mid(), l = gesture.lastMid; gesture.lastMid = m;
+    const sdx = m.x - l.x, sdy = m.y - l.y;
+    gesture.moved += Math.hypot(sdx, sdy);
+    scrollBy(sdx, sdy);
+  }
+});
+function endPointer(e) {
+  if (!pts.delete(e.pointerId)) return;
+  if (pts.size) { gesture.lastMid = mid(); return; }
+  touching = false; pad.classList.remove("touching");
+  const g = gesture; gesture = null;
+  if (!g || e.type === "pointercancel") return;
+  const quick = e.timeStamp - g.start < 250 && g.moved < 12;
+  if (quick) { send(g.maxFingers >= 2 ? "c r" : "c l"); buzz(); }
+}
+pad.addEventListener("pointerup", endPointer);
+pad.addEventListener("pointercancel", endPointer);
+
+/* scroll strip + two-finger scroll; 30px of finger ≈ one wheel notch */
+function scrollBy(dx, dy) {
+  const k = S.natural ? 4 : -4;
+  send(`s ${(dy * k).toFixed(1)} ${(-dx * k).toFixed(1)}`);
+}
+const strip = $("#scroll");
+let sy = null;
+strip.addEventListener("pointerdown", e => { e.stopPropagation(); strip.setPointerCapture(e.pointerId); sy = e.clientY; strip.classList.add("active"); });
+strip.addEventListener("pointermove", e => { if (sy == null) return; scrollBy(0, e.clientY - sy); sy = e.clientY; });
+const stripEnd = () => { sy = null; strip.classList.remove("active"); };
+strip.addEventListener("pointerup", stripEnd);
+strip.addEventListener("pointercancel", stripEnd);
+
+/* ---------------- mouse buttons (hold like a real mouse) ---------------- */
+const held = new Set();
+for (const btn of $$(".mb")) {
+  const b = btn.dataset.b;
+  btn.addEventListener("pointerdown", e => {
+    btn.setPointerCapture(e.pointerId); btn.classList.add("down");
+    held.add(b); send("d " + b); buzz();
+  });
+  const up_ = () => {
+    if (!held.has(b)) return;
+    btn.classList.remove("down"); held.delete(b);
+    if (!(b === "l" && dragLock)) send("u " + b);
+  };
+  btn.addEventListener("pointerup", up_);
+  btn.addEventListener("pointercancel", up_);
+  btn.addEventListener("contextmenu", e => e.preventDefault());
+}
+
+/* ---------------- tools ---------------- */
+let dragLock = false;
+$("#drag").onclick = () => {
+  dragLock = !dragLock;
+  $("#drag").classList.toggle("on", dragLock);
+  send(dragLock ? "d l" : "u l"); buzz(20);
+  toast(dragLock ? "Left button held – drag away" : "Released");
+};
+$("#recenter").onclick = () => {
+  if (S.mode === "tilt" && ori) { cal = { ...ori }; toast("Tilt zeroed at this angle"); }
+  else { send("center"); toast("Cursor centered"); }
+  fx = fy = 0; buzz();
+};
+
+/* keyboard: diff the hidden input so IME/autocorrect/composition all work */
+const kin = $("#kbdInput");
+const SENT = " ".repeat(24);
+let prev = SENT, composing = false;
+function resetInput() { kin.value = SENT; prev = SENT; }
+resetInput();
+kin.addEventListener("compositionstart", () => composing = true);
+kin.addEventListener("compositionend", () => { composing = false; });
+kin.addEventListener("input", () => {
+  const cur = kin.value;
+  let i = 0; while (i < prev.length && i < cur.length && prev[i] === cur[i]) i++;
+  const removed = prev.length - i, added = cur.slice(i);
+  for (let n = 0; n < removed; n++) send("k backspace");
+  if (added) for (const part of added.split("\n")) { if (part) send("t " + part); }
+  prev = cur;
+  if (!composing && (cur.length < 8 || cur.length > 200)) resetInput();
+});
+$("#kbdForm").addEventListener("submit", e => { e.preventDefault(); send("k enter"); resetInput(); });
+kin.addEventListener("blur", () => { $("#kbd").classList.remove("on"); $("#keys").classList.remove("show"); });
+$("#kbd").onclick = () => {
+  const on = !$("#kbd").classList.contains("on");
+  $("#kbd").classList.toggle("on", on); $("#keys").classList.toggle("show", on);
+  if (on) { resetInput(); kin.focus(); } else kin.blur();
+};
+for (const b of $$("#keys button, #media button")) {
+  b.addEventListener("pointerdown", e => e.preventDefault()); // keep keyboard open
+  b.onclick = () => { send("k " + b.dataset.k); buzz(8); };
+}
+$("#mediaBtn").onclick = () => {
+  const on = $("#media").classList.toggle("show");
+  $("#mediaBtn").classList.toggle("on", on);
+};
+
+/* ---------------- modes & settings ---------------- */
+const HINTS = {
+  air:  "<b>Air mouse</b>Point the phone like a laser pointer.<br>Tap pad = click · two-finger tap = right click",
+  tilt: "<b>Tilt joystick</b>Tilt to glide the cursor.<br>Center = zero at current angle",
+  pad:  "<b>Touchpad</b>Drag to move · tap to click<br>Two fingers: tap = right click, drag = scroll",
+};
+function setMode(m) {
+  S.mode = m; save();
+  $$("#modes button").forEach(b => b.classList.toggle("sel", b.dataset.mode === m));
+  $("#hint").innerHTML = HINTS[m];
+  fx = fy = 0;
+  if (m === "tilt" && ori) cal = { ...ori };
+  if (!started) return;
+  if (m !== "pad" && !window.isSecureContext) toast("Motion needs HTTPS – install `cryptography` on the PC", 3500);
+  else if (m !== "pad" && started && !sensorSeen) toast("No motion sensors detected – try Pad", 2500);
+}
+$$("#modes button").forEach(b => b.onclick = () => { setMode(b.dataset.mode); buzz(8); });
+
+const sliders = [["sens", v => v], ["dz", v => (v / 10).toFixed(1)], ["smooth", v => v + "%"], ["accel", v => v + "%"]];
+function openSheet() {
+  const m = S.mode;
+  $("#sheetSub").textContent = { air: "Air mouse", tilt: "Tilt joystick", pad: "Touchpad" }[m] + " mode";
+  $$(".row[data-modes]").forEach(r => r.style.display = r.dataset.modes.split(" ").includes(m) ? "flex" : "none");
+  for (const [id, fmt] of sliders) {
+    const el = $("#" + id);
+    if (S[m][id] == null) continue;
+    el.value = S[m][id]; $("#" + id + "Out").textContent = fmt(+el.value);
+    el.oninput = () => { S[m][id] = +el.value; $("#" + id + "Out").textContent = fmt(+el.value); save(); };
+  }
+  for (const id of ["clutch", "invX", "invY", "natural", "haptics"]) {
+    const el = $("#" + id); el.checked = S[id];
+    el.onchange = () => { S[id] = el.checked; save(); };
+  }
+  $("#sheet").hidden = false;
+}
+$("#gear").onclick = openSheet;
+$("#done").onclick = () => $("#sheet").hidden = true;
+$("#sheet").onclick = e => { if (e.target.id === "sheet") $("#sheet").hidden = true; };
+
+/* ---------------- start ---------------- */
+let started = false, wakeLock = null;
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { keepAwake(); if (!live() && started && !ws) connect(); }
+  else { for (const b of held) send("u " + b); held.clear(); $$(".mb").forEach(x => x.classList.remove("down")); }
+});
+
+if (!TOKEN) $("#startWarn").textContent = "Open the link (with ?k=…) printed by phouse.py on your computer.";
+else if (!window.isSecureContext) $("#startWarn").textContent = "HTTP mode: touchpad only. Install `cryptography` on the PC for Air/Tilt.";
+
+$("#go").onclick = async () => {
+  try { if (DeviceMotionEvent?.requestPermission) await DeviceMotionEvent.requestPermission(); } catch {}
+  try { if (DeviceOrientationEvent?.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch {}
+  // Nice-to-haves: never let them block startup.
+  Promise.resolve(document.documentElement.requestFullscreen?.({ navigationUI: "hide" }))
+    .then(() => screen.orientation?.lock?.("portrait")).catch(() => {});
+  keepAwake();
+  $("#start").hidden = true; started = true;
+  if (!window.isSecureContext && S.mode !== "pad") S.mode = "pad";
+  setMode(S.mode);
+  connect();
+  setTimeout(() => { if (!sensorSeen && S.mode !== "pad") { toast("No motion sensors – switched to Pad", 2500); setMode("pad"); } }, 1500);
+};
+setMode(S.mode);
+})();
+</script>
+</body>
+</html>

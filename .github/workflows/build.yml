@@ -1,4 +1,4 @@
-name: Build APK
+name: Build
 
 on:
   push:
@@ -56,3 +56,29 @@ jobs:
         with:
           files: Phouse.apk
           generate_release_notes: true
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build PhouseDesktop.exe
+        working-directory: desktop
+        run: |
+          pip install pyinstaller qrcode cryptography
+          pyinstaller --onefile --windowed --name PhouseDesktop --icon phouse.ico --add-data "static;static" --add-data "phouse.ico;." --collect-submodules qrcode phouse.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhouseDesktop-exe
+          path: desktop/dist/PhouseDesktop.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/dist/PhouseDesktop.exe

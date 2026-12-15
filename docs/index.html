@@ -79,7 +79,7 @@
 <div class="wrap">
   <nav>
     <a class="brand" href="#"><img src="icon.svg" alt="">Phouse</a>
-    <div class="links"><a href="#how">How it works</a><a href="#faq">FAQ</a><a class="gh" id="ghLink" href="https://github.com/mannix-dean-marasigan/phouse">GitHub</a></div>
+    <div class="links"><a href="#how">How it works</a><a href="#iphone">iPhone</a><a href="#faq">FAQ</a><a class="gh" id="ghLink" href="https://github.com/mannix-dean-marasigan/phouse">GitHub</a></div>
   </nav>
 
   <div class="hero">
@@ -91,9 +91,9 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
           Download for Android
         </a>
-        <a class="btn ghost" href="#how">How it works</a>
+        <a class="btn ghost" id="iphoneBtn" href="#iphone"> Using an iPhone?</a>
       </div>
-      <div class="small">Free &amp; open source · Android 9+ · <span id="ver">latest version</span></div>
+      <div class="small">Free &amp; open source · Android 9+ · iPhone via Wi-Fi · <span id="ver">latest version</span></div>
     </div>
     <div class="phone" aria-hidden="true">
       <div class="screen">
@@ -108,7 +108,7 @@
 </div>
 
 <section id="how"><div class="wrap">
-  <h2>Set up in a minute</h2>
+  <h2>Android: set up in a minute</h2>
   <p class="sub">No Wi-Fi, no computer app, no cables.</p>
   <div class="steps">
     <div class="card"><h3>Install the app</h3><p>Download <b>Phouse.apk</b> on your phone and open it. If Android asks, allow installing apps from your browser.</p></div>
@@ -130,10 +130,28 @@
   </div>
 </div></section>
 
+<section id="iphone"><div class="wrap">
+  <h2>On an iPhone? Use Wi-Fi mode</h2>
+  <p class="sub">Apple doesn't let iPhone apps act as a Bluetooth mouse, so on iPhone Phouse runs in your browser and talks to a small app on your computer over Wi-Fi. Nothing to install from the App Store.</p>
+  <div class="steps">
+    <div class="card"><h3>Get the computer app</h3><p>Download <b>PhouseDesktop.exe</b> on your Windows PC and open it. If Windows warns you, click <b>More info → Run anyway</b>, then <b>Allow</b> on the firewall prompt.</p></div>
+    <div class="card"><h3>Scan the QR code</h3><p>Point your iPhone camera at the QR code in the Phouse window. Your iPhone must be on the same Wi-Fi as the PC.</p></div>
+    <div class="card"><h3>Tap through once</h3><p>The first time, Safari warns about the connection: tap <b>Show Details → visit this website</b>, then <b>Tap to start</b> and allow motion access.</p></div>
+  </div>
+  <div class="cta" style="margin-top:26px">
+    <a class="btn primary" href="https://github.com/mannix-dean-marasigan/phouse/releases/latest/download/PhouseDesktop.exe">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      Download for Windows
+    </a>
+    <span class="small" style="margin:0">Mac or Linux? Run <a href="https://github.com/mannix-dean-marasigan/phouse/tree/main/desktop">the Python version</a>. Wi-Fi mode works on Android phones too.</span>
+  </div>
+  <p class="small">Tip: in Safari tap <b>Share → Add to Home Screen</b> to open Phouse like an app next time.</p>
+</div></section>
+
 <section id="faq"><div class="wrap">
   <h2>FAQ</h2>
   <details><summary>Do I need to install anything on my computer?</summary><p>No. Your phone shows up as a standard Bluetooth mouse and keyboard, so the computer uses its built-in drivers.</p></details>
-  <details><summary>Does it work on iPhone?</summary><p>Not yet. iOS doesn't allow apps to act as a Bluetooth mouse. Phouse is Android only (Android 9 or newer).</p></details>
+  <details><summary>Does it work on iPhone?</summary><p>Yes, over Wi-Fi. iOS doesn't let apps act as a Bluetooth mouse, so iPhones use <a href="#iphone">Wi-Fi mode</a> with the small Windows app. Android phones can use Bluetooth with nothing on the computer.</p></details>
   <details><summary>The app says my phone isn't supported.</summary><p>A few phone makers turn off the Bluetooth "HID device" feature that Phouse needs. There's nothing the app can do about that on those phones.</p></details>
   <details><summary>Android warns about installing the APK.</summary><p>Phouse isn't on the Play Store yet, so Android asks you to allow installs from your browser or file manager. The app is open source; you can read every line on GitHub.</p></details>
   <details><summary>The cursor drifts in Air mode.</summary><p>Lay the phone still and tap <b>Calibrate</b>. You can also raise the dead zone in settings or turn on "Move only while touching the pad".</p></details>
@@ -157,6 +175,12 @@
     if (r.ok) { const j = await r.json(); document.getElementById("ver").textContent = j.tag_name; }
   } catch {}
 })();
+// iPhone/iPad visitors: lead with Wi-Fi mode.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+  const b = document.querySelector(".hero .btn.primary");
+  b.href = "#iphone"; b.lastChild.textContent = " Set up on iPhone";
+  document.getElementById("iphoneBtn").style.display = "none";
+}
 </script>
 </body>
 </html>
