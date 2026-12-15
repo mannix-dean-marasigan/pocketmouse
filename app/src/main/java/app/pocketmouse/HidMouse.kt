@@ -12,6 +12,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import java.util.concurrent.Executors
 
 /**
@@ -49,6 +50,7 @@ class HidMouse(context: Context, private val listener: Listener) {
     private var wheel = 0f
     private var pan = 0f
     private var buttons = 0
+    private var lastSend = 0L
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
@@ -91,8 +93,8 @@ class HidMouse(context: Context, private val listener: Listener) {
 
     private val tick = object : Runnable {
         override fun run() {
-            flushMotion()
-            io.postDelayed(this, 8) // ~125 Hz, a typical Bluetooth mouse rate
+            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
+            io.postDelayed(this, 4)
         }
     }
 
@@ -171,10 +173,21 @@ class HidMouse(context: Context, private val listener: Listener) {
 
     // ------------------------------------------------------------------ mouse
 
-    fun move(dx: Float, dy: Float) { io.post { mx += dx; my += dy } }
+    /** Sent right away (no waiting for a timer), at most one report per [MIN_INTERVAL_MS] so the Bluetooth queue never backs up. */
+    fun move(dx: Float, dy: Float) {
+        io.post {
+            mx += dx; my += dy
+            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
+        }
+    }
 
     /** [v] in wheel notches (positive = up), [h] in pan notches (positive = right). */
-    fun scroll(v: Float, h: Float) { io.post { wheel += v; pan += h } }
+    fun scroll(v: Float, h: Float) {
+        io.post {
+            wheel += v; pan += h
+            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
+        }
+    }
 
     fun button(bit: Int, down: Boolean) {
         io.post {
@@ -199,6 +212,7 @@ class HidMouse(context: Context, private val listener: Listener) {
     }
 
     private fun sendMouse(dx: Int, dy: Int, w: Int, p: Int) {
+        lastSend = SystemClock.uptimeMillis()
         send(ID_MOUSE, byteArrayOf(
             buttons.toByte(),
             (dx and 0xFF).toByte(), (dx shr 8 and 0xFF).toByte(),
@@ -239,6 +253,9 @@ class HidMouse(context: Context, private val listener: Listener) {
     }
 
     companion object {
+        /** 125 Hz, the report rate of a normal Bluetooth mouse. */
+        private const val MIN_INTERVAL_MS = 8L
+
         const val LEFT = 1
         const val RIGHT = 2
         const val MIDDLE = 4

@@ -88,6 +88,8 @@ class PadView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nul
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // Get every touch sample the moment it arrives instead of once per screen frame.
+                if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 stripMode = e.x > width - stripW
                 startT = e.eventTime; lastT = e.eventTime

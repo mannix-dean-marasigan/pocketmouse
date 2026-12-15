@@ -461,7 +461,8 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     override fun onPadMove(dxDp: Float, dyDp: Float, dtMs: Long) {
         if (mode != "pad") return
         val v = hypot(dxDp, dyDp) / dtMs
-        val gain = padSens / 30f * (1 + padAccel / 100f * min(v, 3f) * 1.5f)
+        // Laptop-touchpad feel: precise when slow, fast flicks cross the screen.
+        val gain = padSens / 15f * (1 + padAccel / 100f * min(v, 3f) * 1.5f)
         queueMove(dxDp * gain, dyDp * gain)
     }
 
@@ -481,7 +482,10 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val v = findViewById<View>(id)
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { view.isPressed = true; hid.button(bit, true); buzz(view) }
+                MotionEvent.ACTION_DOWN -> {
+                    if (Build.VERSION.SDK_INT >= 30) view.requestUnbufferedDispatch(e)
+                    view.isPressed = true; hid.button(bit, true); buzz(view)
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     view.isPressed = false
                     if (!(bit == HidMouse.LEFT && dragLock)) hid.button(bit, false)
@@ -537,7 +541,10 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         var lastY = 0f; var startT = 0L; var moved = 0f
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { view.isPressed = true; lastY = e.y; startT = e.eventTime; moved = 0f }
+                MotionEvent.ACTION_DOWN -> {
+                    if (Build.VERSION.SDK_INT >= 30) view.requestUnbufferedDispatch(e)
+                    view.isPressed = true; lastY = e.y; startT = e.eventTime; moved = 0f
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = (e.y - lastY) / d; lastY = e.y; moved += abs(dy)
                     // ~18dp per notch, like the ridges on a real wheel

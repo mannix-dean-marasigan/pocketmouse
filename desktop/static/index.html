@@ -226,7 +226,7 @@ function setStatus(state, text) {
 }
 
 /* ---------------- connection ---------------- */
-let ws = null, retry = 0, mx = 0, my = 0;
+let ws = null, retry = 0, mx = 0, my = 0, lastSent = 0;
 function connect() {
   if (!TOKEN) { setStatus("", "Open the link printed by the server"); return; }
   setStatus("wait", "Connecting…");
@@ -251,16 +251,21 @@ function send(line) {
 function queueMove(dx, dy) {
   mx += S.invX ? -dx : dx;
   my += S.invY ? -dy : dy;
+  // Send right away instead of waiting for the next screen frame (max ~125/s).
+  if (performance.now() - lastSent >= 8) flushMove();
 }
 function flushMove() {
   if ((Math.abs(mx) > 0.01 || Math.abs(my) > 0.01) && live()) {
     ws.send(`m ${mx.toFixed(2)} ${my.toFixed(2)}`);
+    lastSent = performance.now();
     feedback(mx, my);
   }
   mx = my = 0;
 }
 function ping() { if (live()) { ws.send("p " + performance.now().toFixed(0)); } }
-setInterval(ping, 2000);
+// Phones put Wi-Fi to sleep between packets, which adds 50-200 ms when you start moving.
+// A tiny ping every 200 ms keeps the radio awake while the page is open.
+setInterval(() => { if (document.visibilityState === "visible") ping(); }, 200);
 
 /* reticle shows motion direction so you can feel what the sensors do */
 let rx = 0, ry = 0, movingT;
@@ -351,7 +356,7 @@ pad.addEventListener("pointermove", e => {
     gesture.moved += Math.hypot(dx, dy);
     if (S.mode === "pad") {
       const v = Math.hypot(dx, dy) / dtm; // px per ms
-      const gain = S.pad.sens / 25 * (1 + (S.pad.accel / 100) * Math.min(v, 3) * 1.5);
+      const gain = S.pad.sens / 15 * (1 + (S.pad.accel / 100) * Math.min(v, 3) * 1.5);
       queueMove(dx * gain, dy * gain);
     }
   } else if (pts.size === 2) {
