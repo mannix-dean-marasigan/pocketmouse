@@ -49,6 +49,7 @@
 
             <TextView android:id="@+id/modeDesk" style="@style/Tab" android:text="Desk" />
             <TextView android:id="@+id/modeAir" style="@style/Tab" android:text="Air" />
+            <TextView android:id="@+id/modeLaser" style="@style/Tab" android:text="Laser" />
             <TextView android:id="@+id/modeTilt" style="@style/Tab" android:text="Tilt" />
             <TextView android:id="@+id/modePad" style="@style/Tab" android:text="Pad" />
         </LinearLayout>

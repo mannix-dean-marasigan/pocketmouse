@@ -31,7 +31,8 @@ Wi-Fi mode also works with Android phones.
 | Mode | How it works |
 |------|--------------|
 | **Desk** | Lay the phone flat and slide it like a real mouse. The back camera + flashlight work as an optical sensor; the top of the screen is Left / wheel / Right. Needs a textured surface (mouse pad, wood, fabric). Android app only. |
-| **Air** | Point the phone like a laser pointer (gyroscope). Works held flat or upright. |
+| **Air** | Wave the phone to steer the cursor (gyroscope). Shake filter and automatic drift fix. |
+| **Laser** | The cursor goes exactly where the top of the phone points. One-time setup: point at two spots. **Re-aim**: point at the cursor and tap. If the cursor doesn't move in Laser mode after updating from v1.5 or older, remove PocketMouse from the computer's Bluetooth list and pair again once. |
 | **Tilt** | Tilt to glide the cursor, like the original Phouse. **Calibrate** sets the resting angle. |
 | **Pad** | Laptop touchpad. Tap to click, two-finger tap to right-click, two-finger drag to scroll. |
 

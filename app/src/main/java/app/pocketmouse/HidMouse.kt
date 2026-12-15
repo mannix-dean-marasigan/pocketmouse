@@ -67,6 +67,10 @@ class HidMouse private constructor(context: Context) {
     private var lastMouseSend = 0L
     private var mouseDirty = false          // a button report failed to send: resend current state
     private var tickPending = false
+    private var absX = 0
+    private var absY = 0
+    private var absPending = false
+    private var lastAbsSend = 0L
     private val keyQueue = ArrayDeque<Pair<Int, ByteArray>>()
     private var keyTries = 0
     private var keyPumpPending = false
@@ -104,7 +108,7 @@ class HidMouse private constructor(context: Context) {
         }
 
         override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
-            val size = when (id.toInt()) { ID_MOUSE -> 7; ID_KEYBOARD -> 8; ID_CONSUMER -> 2; else -> 0 }
+            val size = when (id.toInt()) { ID_MOUSE -> 7; ID_KEYBOARD -> 8; ID_CONSUMER -> 2; ID_POINTER -> 5; else -> 0 }
             if (size > 0) hid?.replyReport(device, type, id, ByteArray(size))
             else hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
         }
@@ -118,6 +122,7 @@ class HidMouse private constructor(context: Context) {
     private val tick = Runnable {
         tickPending = false
         flushMotion()
+        if (absPending) flushAbs()
     }
 
     private val reconnect = Runnable {
@@ -255,6 +260,30 @@ class HidMouse private constructor(context: Context) {
 
     fun releaseAll() { io.post { if (buttons != 0) { buttons = 0; if (!sendMouseNow()) { mouseDirty = true; scheduleTick(MIN_INTERVAL_MS) } } } }
 
+    /**
+     * Laser mode: put the cursor at ([x], [y]), each 0..1 across the screen (absolute pointer,
+     * report 4). Only the newest position is sent, at most 125 times a second.
+     */
+    fun pointTo(x: Float, y: Float) {
+        io.post {
+            absX = (x.coerceIn(0f, 1f) * 32767).toInt()
+            absY = (y.coerceIn(0f, 1f) * 32767).toInt()
+            absPending = true
+            val wait = MIN_INTERVAL_MS - (SystemClock.uptimeMillis() - lastAbsSend)
+            if (wait <= 0) flushAbs() else scheduleTick(wait)
+        }
+    }
+
+    private fun flushAbs() {
+        if (host == null) { absPending = false; return }
+        lastAbsSend = SystemClock.uptimeMillis()
+        // Buttons stay 0 here: clicks go through the normal mouse (report 1), so the two never disagree.
+        val ok = send(ID_POINTER, byteArrayOf(0,
+            (absX and 0xFF).toByte(), (absX shr 8 and 0xFF).toByte(),
+            (absY and 0xFF).toByte(), (absY shr 8 and 0xFF).toByte()))
+        if (ok) absPending = false else scheduleTick(MIN_INTERVAL_MS)
+    }
+
     private fun pump() {
         val wait = MIN_INTERVAL_MS - (SystemClock.uptimeMillis() - lastMouseSend)
         if (wait <= 0) flushMotion() else scheduleTick(wait)
@@ -372,6 +401,7 @@ class HidMouse private constructor(context: Context) {
         const val ID_MOUSE = 1
         const val ID_KEYBOARD = 2
         const val ID_CONSUMER = 3
+        const val ID_POINTER = 4
 
         const val MEDIA_PLAY = 0xCD
         const val MEDIA_NEXT = 0xB5
@@ -382,7 +412,7 @@ class HidMouse private constructor(context: Context) {
 
         private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
 
-        /** HID report descriptor: mouse (16-bit X/Y, wheel, pan), keyboard, consumer control. */
+        /** HID report descriptor: mouse (16-bit X/Y, wheel, pan), keyboard, consumer control, absolute pointer. */
         val REPORT_MAP: ByteArray = bytes(
             // ---- Mouse, report 1 ----
             0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, ID_MOUSE,
@@ -410,7 +440,17 @@ class HidMouse private constructor(context: Context) {
             0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, ID_CONSUMER,
             0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03,
             0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
-            0xC0
+            0xC0,
+            // ---- Absolute pointer (Laser mode), report 4: 3 buttons, X/Y 0..32767 across the screen ----
+            0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, ID_POINTER,
+            0x09, 0x01, 0xA1, 0x00,
+            0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01,
+            0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+            0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+            0x05, 0x01, 0x09, 0x30, 0x09, 0x31,
+            0x15, 0x00, 0x26, 0xFF, 0x7F,
+            0x75, 0x10, 0x95, 0x02, 0x81, 0x02,           // X, Y absolute
+            0xC0, 0xC0
         )
     }
 }

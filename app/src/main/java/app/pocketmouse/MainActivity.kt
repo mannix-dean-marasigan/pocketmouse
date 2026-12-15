@@ -39,7 +39,11 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import android.os.SystemClock
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
@@ -54,6 +58,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private lateinit var sensors: SensorManager
     private var gyro: Sensor? = null
     private var gravity: Sensor? = null
+    private var rotation: Sensor? = null
 
     private lateinit var status: TextView
     private lateinit var connectBtn: TextView
@@ -84,7 +89,37 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private val bias = FloatArray(3)
     private val biasSum = FloatArray(3)
     private var biasLeft = 0
-    private var touching = false
+    @Volatile private var touching = false
+    @Volatile private var touchStart = 0L
+
+    // Air: shake filter + automatic drift fix (re-learns the gyro bias whenever the phone lies still)
+    private val airFiltX = OneEuro(1.6f, 0.04f)
+    private val airFiltY = OneEuro(1.6f, 0.04f)
+    private val stillSum = FloatArray(3)
+    private val stillSq = FloatArray(3)
+    private var stillCount = 0
+
+    // Laser: where the phone points (yaw/pitch, radians) maps linearly to a spot on the screen (0..1)
+    private var laserSmooth = 50
+    private var laserKx = 1f / (40f * DEG)     // default: 40° spans the screen width
+    private var laserKy = -1f / (25f * DEG)    // default: 25° spans the height (pointing up = cursor up)
+    private var pitchRef = 0f; private var yRef = 0.5f
+    private var yawRef = 0f; private var xRef = 0.5f
+    private var laserStarted = false
+    @Volatile private var laserSetup = false
+    @Volatile private var laserX = 0.5f
+    @Volatile private var laserY = 0.5f
+    private val laserFiltX = OneEuro(1f, 5f)
+    private val laserFiltY = OneEuro(1f, 5f)
+    private val rot = FloatArray(9)
+    private val aimYaws = FloatArray(32)
+    private val aimPitches = FloatArray(32)
+    private var aimIndex = 0
+    private var aimCount = 0
+    private var lastRotT = 0L
+    /** Where the phone pointed ~0.06-0.16 s ago (before the thumb tapped a button). */
+    @Volatile private var aimYaw = 0f
+    @Volatile private var aimPitch = 0f
     private var dragLock = false
 
     // ------------------------------------------------------------------ setup
@@ -106,6 +141,9 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        // Game rotation vector: gyro + accelerometer, no compass (monitors and desks confuse compasses).
+        rotation = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         bias[0] = prefs.getFloat("bias0", 0f); bias[1] = prefs.getFloat("bias1", 0f); bias[2] = prefs.getFloat("bias2", 0f)
 
         status = findViewById(R.id.status)
@@ -129,7 +167,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
             showLight(); buzz(it)
         }
 
-        modeTabs = mapOf("desk" to findViewById(R.id.modeDesk), "air" to findViewById(R.id.modeAir), "tilt" to findViewById(R.id.modeTilt), "pad" to findViewById(R.id.modePad))
+        modeTabs = mapOf("desk" to findViewById(R.id.modeDesk), "air" to findViewById(R.id.modeAir), "laser" to findViewById(R.id.modeLaser), "tilt" to findViewById(R.id.modeTilt), "pad" to findViewById(R.id.modePad))
         modeTabs.forEach { (m, v) -> v.setOnClickListener { setMode(m); buzz(it) } }
         setMode(mode)
 
@@ -152,6 +190,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         ).forEach { (id, usage) -> findViewById<View>(id).setOnClickListener { hid.media(usage); buzz(it) } }
 
         findViewById<View>(R.id.tCal).setOnClickListener { calibrate(); buzz(it) }
+        findViewById<View>(R.id.tCal).setOnLongClickListener { if (mode == "laser") { startLaserSetup(); true } else false }
         findViewById<View>(R.id.tHold).setOnClickListener { v ->
             dragLock = !dragLock
             v.isSelected = dragLock
@@ -188,6 +227,10 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 gravity?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
             }
             "tilt" -> gravity?.let { sensors.registerListener(this, it, 5000, sensorHandler) }
+            "laser" -> {
+                laserStarted = false
+                rotation?.let { sensors.registerListener(this, it, 5000, sensorHandler) }
+            }
         }
     }
 
@@ -349,12 +392,20 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         clutch = prefs.getBoolean("clutch", false); invX = prefs.getBoolean("invX", false)
         invY = prefs.getBoolean("invY", false); natural = prefs.getBoolean("natural", true)
         haptics = prefs.getBoolean("haptics", true)
+        laserSmooth = prefs.getInt("laser_smooth", 50)
+        laserKx = prefs.getFloat("laser_kx", laserKx); laserKy = prefs.getFloat("laser_ky", laserKy)
+        pitchRef = prefs.getFloat("laser_pitch", 0f); yRef = prefs.getFloat("laser_y", 0.5f)
     }
 
     private fun setMode(m: String) {
         if ((m == "air" && gyro == null)) {
             toast("No gyroscope on this phone — try Tilt or Pad")
             if (mode == "air") return setMode("pad")
+            return
+        }
+        if (m == "laser" && rotation == null) {
+            toast("This phone has no motion sensor for Laser mode — try Air or Pad")
+            if (mode == "laser") return setMode("pad")
             return
         }
         mode = m
@@ -371,9 +422,15 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         updateSensors()
         fx = 0f; fy = 0f
         if (m == "tilt") { calX = up[0]; calY = up[1]; hasCal = true }
+        findViewById<TextView>(R.id.tCal).text = if (m == "laser") "Re-aim" else "Calibrate"
+        if (m == "laser") {
+            if (!prefs.contains("laser_kx") && hid.host != null) startLaserSetup()
+            else toast("Cursor centred. Off target? Point at the cursor and tap Re-aim.")
+        }
         pad.hint = when (m) {
             "desk" -> ""
-            "air" -> "AIR MOUSE\nPoint the phone at the screen like a laser pointer.\nTap = click · two-finger tap = right click"
+            "air" -> "AIR MOUSE\nWave the phone to steer the cursor.\nTap = click · two-finger tap = right click"
+            "laser" -> "LASER POINTER\nThe cursor goes where the top of the phone points.\nTap = click · two-finger tap = right click\nRe-aim: point at the cursor and tap · hold Re-aim: set up again"
             "tilt" -> "TILT\nTilt the phone to glide the cursor.\nCalibrate = set your resting angle"
             else -> "TOUCHPAD\nDrag to move · tap to click\nTwo fingers: tap = right click, drag = scroll"
         }
@@ -419,6 +476,13 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 slider("Acceleration", "air_accel", airAccel, 100, pct) { airAccel = it }
                 check("Move only while touching the pad", "clutch", clutch) { clutch = it }
             }
+            "laser" -> {
+                slider("Steadiness (less shake)", "laser_smooth", laserSmooth, 100, pct) { laserSmooth = it }
+                box.addView(TextView(this).apply {
+                    text = "Set up again (point at two spots)"; setTextColor(getColor(R.color.accent))
+                    setPadding(0, dp(16), 0, dp(8)); setOnClickListener { startLaserSetup() }
+                })
+            }
             "tilt" -> {
                 slider("Pointer speed", "tilt_sens", tiltSens, 100, { "$it" }) { tiltSens = it }
                 slider("Dead zone", "tilt_dz", tiltDz, 100, tenth) { tiltDz = it }
@@ -433,7 +497,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         check("Invert Y", "invY", invY) { invY = it }
         check("Natural scrolling", "natural", natural) { natural = it }
         check("Vibrate on click", "haptics", haptics) { haptics = it }
-        val title = mapOf("desk" to "Desk mouse", "air" to "Air mouse", "tilt" to "Tilt", "pad" to "Touchpad")[mode]
+        val title = mapOf("desk" to "Desk mouse", "air" to "Air mouse", "laser" to "Laser pointer", "tilt" to "Tilt", "pad" to "Touchpad")[mode]
         AlertDialog.Builder(this).setTitle("$title settings")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton("Done", null).show()
@@ -442,6 +506,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private fun calibrate() {
         when (mode) {
             "tilt" -> { calX = up[0]; calY = up[1]; hasCal = true; toast("Resting angle set") }
+            "laser" -> reAim()
             "air" -> {
                 biasSum.fill(0f); biasLeft = BIAS_SAMPLES
                 toast("Hold the phone still for a second…")
@@ -464,6 +529,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 lastGravT = e.timestamp
                 if (mode == "tilt" && active()) tilt(dt)
             }
+            Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR -> if (mode == "laser") laser(e)
             Sensor.TYPE_GYROSCOPE -> {
                 val dt = if (lastGyroT == 0L) 0f else ((e.timestamp - lastGyroT) / 1e9f).coerceAtMost(0.05f)
                 lastGyroT = e.timestamp
@@ -476,6 +542,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                     }
                     return
                 }
+                learnBias(e.values)
                 if (mode == "air" && active()) air(e.values, dt) else { fx = 0f; fy = 0f }
             }
         }
@@ -494,10 +561,19 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val wy = (w[1] - bias[1]) * deg
         val wz = (w[2] - bias[2]) * deg
         val yaw = wx * up[0] + wy * up[1] + wz * up[2]
-        val dz = airDz / 10f
-        val k = airSmooth / 100f
-        fx = fx * k + soft(-yaw, dz) * (1 - k)
-        fy = fy * k + soft(-wx, dz) * (1 - k)
+        // A tap on the screen nudges the phone: hold the cursor still for the first moment of a touch.
+        if (touching && !clutch && SystemClock.uptimeMillis() - touchStart < TAP_FREEZE_MS) return
+        // Tightening instead of a hard dead zone: tiny rates are scaled down, not cut off,
+        // so slow deliberate moves still work but resting-hand shake disappears.
+        var vx = -yaw; var vy = -wx
+        val t = airDz / 10f * 2f
+        val raw = hypot(vx, vy)
+        if (raw < t && t > 0f) { vx *= raw / t; vy *= raw / t }
+        // Shake filter: heavy smoothing when slow, almost none when moving fast.
+        val mc = 8f / (1f + airSmooth / 10f)
+        airFiltX.minCutoff = mc; airFiltY.minCutoff = mc
+        fx = airFiltX.filter(vx, dt)
+        fy = airFiltY.filter(vy, dt)
         val speed = hypot(fx, fy)
         val gain = airSens * 0.5f * (1 + airAccel / 100f * min(speed, 400f) / 60f)
         queueMove(fx * dt * gain, fy * dt * gain)
@@ -511,6 +587,134 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val f = { v: Float -> sign(v) * abs(v).pow(1.4f) }
         val gain = tiltSens * 0.2f
         queueMove(f(ax) * gain * dt, f(ay) * gain * dt)
+    }
+
+    /**
+     * Whenever the phone lies still for a second, re-learn the gyro's resting reading, so Air mode
+     * never slowly drifts and Calibrate is rarely needed.
+     */
+    private fun learnBias(w: FloatArray) {
+        for (i in 0..2) { stillSum[i] += w[i]; stillSq[i] += w[i] * w[i] }
+        if (++stillCount < STILL_SAMPLES) return
+        var still = true
+        val mean = FloatArray(3)
+        for (i in 0..2) {
+            mean[i] = stillSum[i] / stillCount
+            val sd = sqrt((stillSq[i] / stillCount - mean[i] * mean[i]).coerceAtLeast(0f))
+            if (sd > 0.005f || abs(mean[i] - bias[i]) > 0.05f) still = false   // 0.3°/s noise, 3°/s offset
+        }
+        if (still) {
+            for (i in 0..2) bias[i] = mean[i]
+            prefs.edit().putFloat("bias0", bias[0]).putFloat("bias1", bias[1]).putFloat("bias2", bias[2]).apply()
+        }
+        stillSum.fill(0f); stillSq.fill(0f); stillCount = 0
+    }
+
+    // ------------------------------------------------------------------ laser
+
+    private fun wrap(a: Float): Float {
+        var v = a
+        while (v > PI) v -= (2 * PI).toFloat()
+        while (v < -PI) v += (2 * PI).toFloat()
+        return v
+    }
+
+    /** Laser pointer: the top edge of the phone is the beam; yaw → x, pitch → y. */
+    private fun laser(e: SensorEvent) {
+        SensorManager.getRotationMatrixFromVector(rot, e.values)
+        // The phone's Y axis (towards its top edge) in world coordinates.
+        val vx = rot[1]; val vy = rot[4]; val vz = rot[7]
+        val yaw = atan2(vx, vy)
+        val pitch = asin(vz.coerceIn(-1f, 1f))
+        val dt = if (lastRotT == 0L) 0f else ((e.timestamp - lastRotT) / 1e9f).coerceAtMost(0.05f)
+        lastRotT = e.timestamp
+
+        // Remember recent aim, so Re-aim/setup use where you pointed *before* your thumb hit the button.
+        aimYaws[aimIndex] = yaw; aimPitches[aimIndex] = pitch
+        aimIndex = (aimIndex + 1) % aimYaws.size
+        if (aimCount < aimYaws.size) aimCount++
+        var sy = 0f; var sp = 0f; var n = 0
+        for (k in 12 until aimCount) {      // skip the newest ~60 ms
+            val i = (aimIndex - 1 - k + aimYaws.size * 2) % aimYaws.size
+            sy += wrap(aimYaws[i] - yaw); sp += aimPitches[i]; n++
+        }
+        if (n > 0) { aimYaw = wrap(yaw + sy / n); aimPitch = sp / n } else { aimYaw = yaw; aimPitch = pitch }
+
+        if (!laserStarted) {
+            // The game rotation vector's "north" is arbitrary: centre the cursor where you point now.
+            yawRef = yaw; xRef = 0.5f
+            laserFiltX.reset(); laserFiltY.reset()
+            laserStarted = true
+        }
+        if (laserSetup || hid.host == null || (clutch && !touching)) return
+        if (touching && !clutch && SystemClock.uptimeMillis() - touchStart < TAP_FREEZE_MS) return
+
+        val mc = 2f / (1f + laserSmooth / 33f)
+        laserFiltX.minCutoff = mc; laserFiltY.minCutoff = mc
+        val x = xRef + laserKx * wrap(yaw - yawRef)
+        val y = yRef + laserKy * (pitch - pitchRef)
+        laserX = laserFiltX.filter(x, dt).coerceIn(0f, 1f)
+        laserY = laserFiltY.filter(y, dt).coerceIn(0f, 1f)
+        hid.pointTo(laserX, laserY)
+    }
+
+    /** Point at where the cursor is now and tap: the beam lines up with the cursor again. */
+    private fun reAim() {
+        sensorHandler.post {
+            yawRef = aimYaw; xRef = laserX
+            pitchRef = aimPitch; yRef = laserY
+            laserFiltX.reset(); laserFiltY.reset()
+            prefs.edit().putFloat("laser_pitch", pitchRef).putFloat("laser_y", yRef).apply()
+        }
+        toast("Re-aimed")
+    }
+
+    /** Two-point setup: the app puts the cursor at two spots and you point at each one. */
+    private fun startLaserSetup() {
+        if (hid.host == null) return toast("Connect to your computer first")
+        laserSetup = true
+        val p1 = floatArrayOf(0f, 0f)
+        fun step(n: Int) {
+            val (cx, cy) = if (n == 1) 0.2f to 0.2f else 0.8f to 0.8f
+            hid.pointTo(cx, cy)
+            AlertDialog.Builder(this)
+                .setTitle("Laser setup ($n of 2)")
+                .setMessage(
+                    (if (n == 1) "Sit where you'll use it. The cursor jumped near the TOP-LEFT of your screen.
+
+"
+                    else "Now the cursor is near the BOTTOM-RIGHT.
+
+") +
+                    "Point the top edge of your phone right at the cursor, hold still, then tap Next." +
+                    (if (n == 1) "
+
+Cursor didn't jump? Your computer remembers the older PocketMouse: remove PocketMouse in its Bluetooth settings and pair again (one time)." else "")
+                )
+                .setCancelable(false)
+                .setNegativeButton("Cancel") { _, _ -> laserSetup = false }
+                .setPositiveButton(if (n == 1) "Next" else "Done") { _, _ ->
+                    val yaw = aimYaw; val pitch = aimPitch
+                    if (n == 1) { p1[0] = yaw; p1[1] = pitch; step(2); return@setPositiveButton }
+                    val dYaw = wrap(yaw - p1[0]); val dPitch = pitch - p1[1]
+                    if (abs(dYaw) < 2f * DEG || abs(dPitch) < 1.5f * DEG) {
+                        laserSetup = false
+                        toast("The phone barely moved between the two spots. Try again, pointing at each cursor.")
+                        return@setPositiveButton
+                    }
+                    sensorHandler.post {
+                        laserKx = 0.6f / dYaw; laserKy = 0.6f / dPitch
+                        yawRef = p1[0]; xRef = 0.2f; pitchRef = p1[1]; yRef = 0.2f
+                        laserFiltX.reset(); laserFiltY.reset()
+                        prefs.edit().putFloat("laser_kx", laserKx).putFloat("laser_ky", laserKy)
+                            .putFloat("laser_pitch", pitchRef).putFloat("laser_y", yRef).apply()
+                        laserSetup = false
+                    }
+                    toast("Laser pointer ready")
+                }
+                .show()
+        }
+        step(1)
     }
 
     private fun queueMove(dx: Float, dy: Float) = hid.move(if (invX) -dx else dx, if (invY) -dy else dy)
@@ -535,7 +739,11 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         buzz(pad)
     }
 
-    override fun onPadTouch(down: Boolean) { touching = down; if (!down) { fx = 0f; fy = 0f } }
+    override fun onPadTouch(down: Boolean) {
+        if (down && !touching) touchStart = SystemClock.uptimeMillis()
+        touching = down
+        if (!down) { fx = 0f; fy = 0f }
+    }
 
     private fun bindMouseButton(id: Int, bit: Int) {
         val v = findViewById<View>(id)
@@ -718,6 +926,9 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         private const val REQ_DISCOVERABLE = 3
         private const val REQ_CAMERA = 4
         private const val BIAS_SAMPLES = 150
+        private const val STILL_SAMPLES = 200      // ~1 s of gyro
+        private const val TAP_FREEZE_MS = 250L
+        private const val DEG = (PI / 180).toFloat()
         private val SENTINEL = " ".repeat(32)
     }
 }
