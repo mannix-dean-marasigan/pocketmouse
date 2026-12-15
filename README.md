@@ -30,6 +30,7 @@ Wi-Fi mode also works with Android phones.
 
 | Mode | How it works |
 |------|--------------|
+| **Desk** | Lay the phone flat and slide it like a real mouse. The back camera + flashlight work as an optical sensor; the top of the screen is Left / wheel / Right. Needs a textured surface (mouse pad, wood, fabric). Android app only. |
 | **Air** | Point the phone like a laser pointer (gyroscope). Works held flat or upright. |
 | **Tilt** | Tilt to glide the cursor, like the original Phouse. **Calibrate** sets the resting angle. |
 | **Pad** | Laptop touchpad. Tap to click, two-finger tap to right-click, two-finger drag to scroll. |

@@ -47,6 +47,7 @@
             android:orientation="horizontal"
             android:padding="3dp">
 
+            <TextView android:id="@+id/modeDesk" style="@style/Tab" android:text="Desk" />
             <TextView android:id="@+id/modeAir" style="@style/Tab" android:text="Air" />
             <TextView android:id="@+id/modeTilt" style="@style/Tab" android:text="Tilt" />
             <TextView android:id="@+id/modePad" style="@style/Tab" android:text="Pad" />
@@ -62,6 +63,49 @@
             android:textSize="20sp" />
     </LinearLayout>
 
+    <!-- Desk mode: phone lies flat and slides like a mouse; fingers on top, palm below -->
+    <LinearLayout
+        android:id="@+id/deskPanel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.55"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/deskLeft" style="@style/Btn" android:text="LEFT" android:textSize="16sp" />
+            <TextView
+                android:id="@+id/deskWheel"
+                style="@style/Btn"
+                android:layout_width="64dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="0"
+                android:text="⇕"
+                android:textSize="22sp" />
+            <TextView android:id="@+id/deskRight" style="@style/Btn" android:text="RIGHT" android:textSize="16sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/deskStatus"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="0.45"
+            android:background="@drawable/tabs_bg"
+            android:gravity="center"
+            android:lineSpacingMultiplier="1.3"
+            android:padding="18dp"
+            android:textColor="@color/dim"
+            android:textSize="14sp" />
+    </LinearLayout>
+
     <app.pocketmouse.PadView
         android:id="@+id/pad"
         android:layout_width="match_parent"
@@ -71,6 +115,7 @@
 
     <!-- mouse buttons -->
     <LinearLayout
+        android:id="@+id/buttonsRow"
         android:layout_width="match_parent"
         android:layout_height="110dp"
         android:layout_marginTop="10dp"
@@ -124,6 +169,7 @@
 
     <!-- tools -->
     <LinearLayout
+        android:id="@+id/toolsRow"
         android:layout_width="match_parent"
         android:layout_height="46dp"
         android:layout_marginTop="8dp"

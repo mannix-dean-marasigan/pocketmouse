@@ -39,7 +39,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 
 @SuppressLint("MissingPermission", "ClickableViewAccessibility", "SetTextI18n")
-class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView.Listener {
+class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView.Listener, DeskTracker.Listener {
 
     private lateinit var hid: HidMouse
     private lateinit var prefs: SharedPreferences
@@ -52,9 +52,15 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private lateinit var pad: PadView
     private lateinit var kbd: EditText
     private lateinit var modeTabs: Map<String, TextView>
+    private lateinit var desk: DeskTracker
+    private lateinit var deskStatus: TextView
+    private var resumed = false
+    private var askingPermission = false
+    private var deskConnectedHint = ""
 
     // settings (cached; prefs hold the truth)
-    private var mode = "air"
+    private var mode = "desk"
+    private var deskSens = 50
     private var airSens = 35; private var airDz = 15; private var airSmooth = 40; private var airAccel = 30
     private var tiltSens = 35; private var tiltDz = 30
     private var padSens = 45; private var padAccel = 50
@@ -93,8 +99,13 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         pad = findViewById(R.id.pad)
         kbd = findViewById(R.id.kbd)
         pad.listener = this
+        desk = DeskTracker(this, this)
+        deskStatus = findViewById(R.id.deskStatus)
+        bindMouseButton(R.id.deskLeft, HidMouse.LEFT)
+        bindMouseButton(R.id.deskRight, HidMouse.RIGHT)
+        bindWheel(findViewById(R.id.deskWheel))
 
-        modeTabs = mapOf("air" to findViewById(R.id.modeAir), "tilt" to findViewById(R.id.modeTilt), "pad" to findViewById(R.id.modePad))
+        modeTabs = mapOf("desk" to findViewById(R.id.modeDesk), "air" to findViewById(R.id.modeAir), "tilt" to findViewById(R.id.modeTilt), "pad" to findViewById(R.id.modePad))
         modeTabs.forEach { (m, v) -> v.setOnClickListener { setMode(m); buzz(it) } }
         setMode(mode)
 
@@ -137,6 +148,8 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        updateDesk()
         lastGyroT = 0; lastGravT = 0
         gyro?.let { sensors.registerListener(this, it, 5000) }
         gravity?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
@@ -144,12 +157,15 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
 
     override fun onPause() {
         super.onPause()
+        resumed = false
+        updateDesk()
         sensors.unregisterListener(this)
         if (!dragLock) hid.releaseAll()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        desk.stop()
         hid.stop()
     }
 
@@ -160,16 +176,26 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         if (Build.VERSION.SDK_INT >= 31) {
             val need = arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
                 .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-            if (need.isNotEmpty()) return requestPermissions(need.toTypedArray(), REQ_PERMS)
+            if (need.isNotEmpty()) { askingPermission = true; return requestPermissions(need.toTypedArray(), REQ_PERMS) }
         }
         ensureEnabled()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_PERMS) return
-        if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) ensureEnabled()
-        else setStatus("PocketMouse needs the Nearby devices permission to act as a Bluetooth mouse. Tap Connect to try again.", R.color.warn)
+        askingPermission = false
+        val granted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+        when (requestCode) {
+            REQ_PERMS -> {
+                if (granted) ensureEnabled()
+                else setStatus("PocketMouse needs the Nearby devices permission to act as a Bluetooth mouse. Tap Connect to try again.", R.color.warn)
+                updateDesk()
+            }
+            REQ_CAMERA -> if (granted) updateDesk() else {
+                deskStatus.text = "Desk mode needs the camera to see the desk, like an optical mouse sensor.\n\nTap Desk again to allow it, or use Air, Tilt or Pad."
+                cameraDenied = true
+            }
+        }
     }
 
     private fun ensureEnabled() {
@@ -262,7 +288,8 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     // ------------------------------------------------------------------ modes, settings
 
     private fun loadSettings() {
-        mode = prefs.getString("mode", "air") ?: "air"
+        mode = prefs.getString("mode", "desk") ?: "desk"
+        deskSens = prefs.getInt("desk_sens", 50)
         airSens = prefs.getInt("air_sens", 35); airDz = prefs.getInt("air_dz", 15)
         airSmooth = prefs.getInt("air_smooth", 40); airAccel = prefs.getInt("air_accel", 30)
         tiltSens = prefs.getInt("tilt_sens", 35); tiltDz = prefs.getInt("tilt_dz", 30)
@@ -281,9 +308,18 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         mode = m
         prefs.edit().putString("mode", m).apply()
         modeTabs.forEach { (k, v) -> v.isSelected = k == m }
+        val isDesk = m == "desk"
+        if (isDesk) cameraDenied = false
+        findViewById<View>(R.id.deskPanel).visibility = if (isDesk) View.VISIBLE else View.GONE
+        for (id in intArrayOf(R.id.pad, R.id.buttonsRow, R.id.toolsRow)) findViewById<View>(id).visibility = if (isDesk) View.GONE else View.VISIBLE
+        if (isDesk) { findViewById<View>(R.id.keysRow).visibility = View.GONE; findViewById<View>(R.id.mediaRow).visibility = View.GONE }
+        // Dim the screen in Desk mode: it's face-up under your hand and the flashlight is on.
+        window.attributes = window.attributes.apply { screenBrightness = if (isDesk) 0.15f else -1f }
+        updateDesk()
         fx = 0f; fy = 0f
         if (m == "tilt") { calX = up[0]; calY = up[1]; hasCal = true }
         pad.hint = when (m) {
+            "desk" -> ""
             "air" -> "AIR MOUSE\nPoint the phone at the screen like a laser pointer.\nTap = click · two-finger tap = right click"
             "tilt" -> "TILT\nTilt the phone to glide the cursor.\nCalibrate = set your resting angle"
             else -> "TOUCHPAD\nDrag to move · tap to click\nTwo fingers: tap = right click, drag = scroll"
@@ -316,6 +352,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val pct: (Int) -> String = { "$it%" }
         val tenth: (Int) -> String = { String.format("%.1f", it / 10f) }
         when (mode) {
+            "desk" -> slider("Pointer speed", "desk_sens", deskSens, 100, { "$it" }) { deskSens = it }
             "air" -> {
                 slider("Pointer speed", "air_sens", airSens, 100, { "$it" }) { airSens = it }
                 slider("Dead zone", "air_dz", airDz, 100, tenth) { airDz = it }
@@ -337,7 +374,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         check("Invert Y", "invY", invY) { invY = it }
         check("Natural scrolling", "natural", natural) { natural = it }
         check("Vibrate on click", "haptics", haptics) { haptics = it }
-        val title = mapOf("air" to "Air mouse", "tilt" to "Tilt", "pad" to "Touchpad")[mode]
+        val title = mapOf("desk" to "Desk mouse", "air" to "Air mouse", "tilt" to "Tilt", "pad" to "Touchpad")[mode]
         AlertDialog.Builder(this).setTitle("$title settings")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton("Done", null).show()
@@ -350,7 +387,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 biasSum.fill(0f); biasLeft = BIAS_SAMPLES
                 toast("Hold the phone still for a second…")
             }
-            else -> toast("Touchpad doesn't need calibrating")
+            else -> toast("This mode doesn't need calibrating")
         }
     }
 
@@ -454,6 +491,69 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         }
     }
 
+    // ------------------------------------------------------------------ desk mode
+
+    private var cameraDenied = false
+
+    /** Run the camera only while Desk mode is on screen. */
+    private fun updateDesk() {
+        if (!::desk.isInitialized) return
+        val want = mode == "desk" && resumed
+        if (!want) { desk.stop(); return }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!askingPermission && !cameraDenied) {
+                askingPermission = true
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+            }
+            return
+        }
+        desk.start()
+    }
+
+    override fun onDeskMove(dx: Float, dy: Float) {
+        if (hid.host == null) return
+        val gain = deskSens * 0.15f
+        queueMove(dx * gain, dy * gain)
+    }
+
+    override fun onDeskStatus(surface: DeskTracker.Surface, fps: Int) {
+        if (mode != "desk") return
+        val host = if (hid.host == null) "\n\nNot connected yet: tap Connect first." else ""
+        deskStatus.setTextColor(getColor(if (surface == DeskTracker.Surface.TRACKING) R.color.dim else R.color.warn))
+        deskStatus.text = when (surface) {
+            DeskTracker.Surface.STARTING -> "Starting the camera…"
+            DeskTracker.Surface.TRACKING ->
+                "PALM REST\n\nLay the phone flat, screen up, top pointing away from you.\nSlide it like a mouse. Lift it to reposition.\n\n● Tracking · $fps fps$host"
+            DeskTracker.Surface.PLAIN ->
+                "Can't see the desk texture.\n\nPut the phone flat on a mouse pad, wood, fabric or matte surface. Glass and glossy white don't work.$host"
+            DeskTracker.Surface.NO_CAMERA ->
+                "The camera couldn't start. Close other camera apps, or use Air, Tilt or Pad mode."
+        }
+    }
+
+    /** Scroll wheel: drag to scroll, tap for a middle click. */
+    private fun bindWheel(v: View) {
+        val d = resources.displayMetrics.density
+        var lastY = 0f; var startT = 0L; var moved = 0f
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { view.isPressed = true; lastY = e.y; startT = e.eventTime; moved = 0f }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = (e.y - lastY) / d; lastY = e.y; moved += abs(dy)
+                    // ~18dp per notch, like the ridges on a real wheel
+                    hid.scroll(dy / 18f * (if (natural) 1f else -1f), 0f)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    if (e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - startT < 250 && moved < 8) {
+                        hid.click(HidMouse.MIDDLE); buzz(view)
+                    }
+                }
+            }
+            true
+        }
+    }
+
     // ------------------------------------------------------------------ keyboard
 
     private var resetting = false
@@ -535,6 +635,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         private const val REQ_PERMS = 1
         private const val REQ_ENABLE = 2
         private const val REQ_DISCOVERABLE = 3
+        private const val REQ_CAMERA = 4
         private const val BIAS_SAMPLES = 150
         private val SENTINEL = " ".repeat(32)
     }
