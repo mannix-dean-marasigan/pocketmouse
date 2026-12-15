@@ -680,16 +680,10 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
             AlertDialog.Builder(this)
                 .setTitle("Laser setup ($n of 2)")
                 .setMessage(
-                    (if (n == 1) "Sit where you'll use it. The cursor jumped near the TOP-LEFT of your screen.
-
-"
-                    else "Now the cursor is near the BOTTOM-RIGHT.
-
-") +
+                    (if (n == 1) "Sit where you'll use it. The cursor jumped near the TOP-LEFT of your screen.\n\n"
+                    else "Now the cursor is near the BOTTOM-RIGHT.\n\n") +
                     "Point the top edge of your phone right at the cursor, hold still, then tap Next." +
-                    (if (n == 1) "
-
-Cursor didn't jump? Your computer remembers the older PocketMouse: remove PocketMouse in its Bluetooth settings and pair again (one time)." else "")
+                    (if (n == 1) "\n\nCursor didn't jump? Your computer remembers the older PocketMouse: remove PocketMouse in its Bluetooth settings and pair again (one time)." else "")
                 )
                 .setCancelable(false)
                 .setNegativeButton("Cancel") { _, _ -> laserSetup = false }
