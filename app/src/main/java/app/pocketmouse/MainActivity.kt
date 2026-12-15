@@ -6,7 +6,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
+import android.os.HandlerThread
+import android.os.Handler
+import android.view.inputmethod.BaseInputConnection
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -91,7 +96,12 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
 
         prefs = getSharedPreferences("pocketmouse", Context.MODE_PRIVATE)
         loadSettings()
-        hid = HidMouse(this, this)
+        hid = HidMouse.get(this)
+        hid.addListener(this)
+        // "Turn off" from the notification closes the app too.
+        val filter = IntentFilter(MouseService.ACTION_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(offReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(offReceiver, filter)
         sensors = getSystemService(SensorManager::class.java)
         gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
@@ -156,31 +166,55 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         }
         setupKeyboard()
 
-        onHidState(HidMouse.State.STARTING, null)
         requestBluetooth()
+    }
+
+    private val offReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { finish() }
+    }
+
+    // Motion sensors run on their own thread (not the UI thread), and only the ones the mode needs.
+    private val sensorThread = HandlerThread("pocketmouse-sensors").apply { start() }
+    private val sensorHandler = Handler(sensorThread.looper)
+
+    private fun updateSensors() {
+        if (!::sensors.isInitialized) return
+        sensors.unregisterListener(this)
+        if (!resumed) return
+        lastGyroT = 0; lastGravT = 0
+        when (mode) {
+            "air" -> {
+                gyro?.let { sensors.registerListener(this, it, 5000, sensorHandler) }
+                gravity?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+            }
+            "tilt" -> gravity?.let { sensors.registerListener(this, it, 5000, sensorHandler) }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
         updateDesk()
-        lastGyroT = 0; lastGravT = 0
-        gyro?.let { sensors.registerListener(this, it, 5000) }
-        gravity?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        updateSensors()
+        hid.reconnectNow()
     }
 
     override fun onPause() {
         super.onPause()
         resumed = false
         updateDesk()
-        sensors.unregisterListener(this)
+        updateSensors()
         if (!dragLock) hid.releaseAll()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         desk.stop()
-        hid.stop()
+        // The Bluetooth connection lives on in MouseService; only stop listening.
+        hid.removeListener(this)
+        try { unregisterReceiver(offReceiver) } catch (_: Exception) {}
+        sensors.unregisterListener(this)
+        sensorThread.quitSafely()
     }
 
     // ------------------------------------------------------------------ bluetooth & permissions
@@ -188,7 +222,9 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
     private fun requestBluetooth() {
         if (hid.adapter == null) return onHidState(HidMouse.State.UNSUPPORTED, null)
         if (Build.VERSION.SDK_INT >= 31) {
-            val need = arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+            val want = mutableListOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+            if (Build.VERSION.SDK_INT >= 33) want.add(Manifest.permission.POST_NOTIFICATIONS)
+            val need = want
                 .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (need.isNotEmpty()) { askingPermission = true; return requestPermissions(need.toTypedArray(), REQ_PERMS) }
         }
@@ -201,7 +237,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         val granted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
         when (requestCode) {
             REQ_PERMS -> {
-                if (granted) ensureEnabled()
+                if (hasPermission()) ensureEnabled()
                 else setStatus("PocketMouse needs the Nearby devices permission to act as a Bluetooth mouse. Tap Connect to try again.", R.color.warn)
                 updateDesk()
             }
@@ -217,7 +253,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         if (!a.isEnabled) {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE)
-        } else hid.start()
+        } else MouseService.start(this)
     }
 
     private fun hasPermission() = Build.VERSION.SDK_INT < 31 ||
@@ -228,7 +264,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQ_ENABLE -> if (hid.adapter?.isEnabled == true) hid.start()
+            REQ_ENABLE -> if (hid.adapter?.isEnabled == true) MouseService.start(this)
                 else setStatus("Turn on Bluetooth to use PocketMouse", R.color.warn)
             REQ_DISCOVERABLE -> if (resultCode != RESULT_CANCELED) showPairHelp()
         }
@@ -244,6 +280,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
             HidMouse.State.CONNECTED -> setStatus("● Connected to $name", R.color.ok)
         }
         connectBtn.text = if (state == HidMouse.State.CONNECTED) "Switch" else "Connect"
+        updateDesk()
     }
 
     private fun setStatus(text: String, color: Int) {
@@ -331,6 +368,7 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         // Dim the screen in Desk mode: it's face-up under your hand and the flashlight is on.
         window.attributes = window.attributes.apply { screenBrightness = if (isDesk) 0.15f else -1f }
         updateDesk()
+        updateSensors()
         fx = 0f; fy = 0f
         if (m == "tilt") { calX = up[0]; calY = up[1]; hasCal = true }
         pad.hint = when (m) {
@@ -525,6 +563,13 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
         if (!::desk.isInitialized) return
         val want = mode == "desk" && resumed
         if (!want) { desk.stop(); return }
+        if (hid.host == null) {
+            // No point burning the camera and flashlight until a computer is listening.
+            desk.stop()
+            deskStatus.setTextColor(getColor(R.color.dim))
+            deskStatus.text = "Connect to your computer first (tap Connect).\nThe camera and flashlight turn on once you're connected."
+            return
+        }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             if (!askingPermission && !cameraDenied) {
                 askingPermission = true
@@ -610,7 +655,8 @@ class MainActivity : Activity(), HidMouse.Listener, SensorEventListener, PadView
                 if (p < added.length) hid.type(added.substring(p))
             }
             override fun afterTextChanged(s: Editable) {
-                if (!resetting && (s.length < 8 || s.length > 200)) kbd.post { resetKbd() }
+                // Never reset while the keyboard is still composing a word, or it would retype it.
+                if (!resetting && (s.length < 8 || s.length > 200) && BaseInputConnection.getComposingSpanStart(s) == -1) kbd.post { resetKbd() }
             }
         })
         kbd.setOnEditorActionListener { _, actionId, event ->

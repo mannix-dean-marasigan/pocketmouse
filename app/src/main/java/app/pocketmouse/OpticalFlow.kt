@@ -16,7 +16,14 @@ import kotlin.math.sqrt
  */
 class OpticalFlow {
 
-    class Result(val dx: Float, val dy: Float, val ok: Boolean, val contrast: Float, val brightness: Float)
+    /** Reused every frame (no allocations at 60 fps). */
+    class Result {
+        var dx = 0f; var dy = 0f; var ok = false; var contrast = 0f; var brightness = 0f
+        /** The phone is lifted off the desk: hold the cursor still. */
+        var lifted = false
+    }
+
+    private val result = Result()
 
     /** Latest downsampled camera frame (0..255), for the on-screen preview. */
     val image = FloatArray(N * N)
@@ -37,8 +44,48 @@ class OpticalFlow {
     private var lastBrightness = -1f
     private var predX = 0f
     private var predY = 0f
+    private var holdFrames = 0
 
-    fun reset() { hasPrev = false; hasBg = false; lastBrightness = -1f; predX = 0f; predY = 0f }
+    // lift state: stays lifted until the phone is clearly back on the desk
+    private var lifted = false
+    private var preLift = 0f
+    private var backFrames = 0
+    private var stableFrames = 0
+
+    // stillness dead-band: a still phone gives tiny noisy shifts that would slowly drift the cursor
+    private var still = true
+    private var accX = 0f
+    private var accY = 0f
+    private var smallFrames = 0
+
+    fun reset() {
+        hasPrev = false; hasBg = false; lastBrightness = -1f; predX = 0f; predY = 0f
+        lifted = false; still = true; accX = 0f; accY = 0f; smallFrames = 0; holdFrames = 0
+    }
+
+    private fun out(dx: Float, dy: Float, ok: Boolean, contrast: Float, mean: Float): Result {
+        result.dx = dx; result.dy = dy; result.ok = ok; result.contrast = contrast
+        result.brightness = mean; result.lifted = lifted
+        return result
+    }
+
+    /**
+     * Applies the dead-band: while still, small shifts are collected in a leaky sum and only let
+     * through once they clearly add up to real movement; while moving everything passes.
+     */
+    private fun deadband(dx: Float, dy: Float, contrast: Float, mean: Float): Result {
+        if (still) {
+            accX = accX * 0.8f + dx; accY = accY * 0.8f + dy
+            if (hypot(accX, accY) <= STILL_EXIT) return out(0f, 0f, true, contrast, mean)
+            still = false; smallFrames = 0
+            val ox = accX; val oy = accY
+            accX = 0f; accY = 0f
+            return out(ox, oy, true, contrast, mean)
+        }
+        smallFrames = if (hypot(dx, dy) < STILL_SPEED) smallFrames + 1 else 0
+        if (smallFrames >= STILL_FRAMES) { still = true; accX = 0f; accY = 0f }
+        return out(dx, dy, true, contrast, mean)
+    }
 
     /** [y] is the camera's luminance plane. Returns the movement of the desk texture in grid pixels. */
     fun process(y: ByteArray, width: Int, height: Int, rowStride: Int): Result {
@@ -60,15 +107,28 @@ class OpticalFlow {
         var sq = 0f
         for (i in 0 until N * N) { cur[i] = smooth[i] - tmp[i]; sq += cur[i] * cur[i] }
         val contrast = sqrt(sq / (N * N))
+        // Contrast relative to brightness, so a bright blurry (lifted) view doesn't count as texture.
+        val minContrast = maxOf(MIN_CONTRAST, REL_CONTRAST * mean)
 
-        // A sudden brightness jump means the phone was lifted: start over (like lifting a mouse).
-        val lifted = lastBrightness > 0 && abs(mean - lastBrightness) > 0.35f * lastBrightness
-        lastBrightness = if (lastBrightness < 0) mean else lastBrightness * 0.8f + mean * 0.2f
+        // A sudden brightness jump means the phone was lifted (like lifting a mouse). Stay lifted
+        // until brightness is back near the pre-lift level, or has been steady for about a second
+        // (e.g. after the flashlight was switched), so moving it in the air never drags the cursor.
+        if (lastBrightness > 0 && !lifted && abs(mean - lastBrightness) > 0.35f * lastBrightness) {
+            lifted = true; preLift = lastBrightness; backFrames = 0; stableFrames = 0
+        }
+        if (lifted) {
+            backFrames = if (abs(mean - preLift) < 0.15f * preLift) backFrames + 1 else 0
+            stableFrames = if (abs(mean - lastBrightness) < 0.05f * lastBrightness) stableFrames + 1 else 0
+            if ((backFrames >= 3 || stableFrames >= 30) && contrast >= minContrast) {
+                lifted = false; still = true; accX = 0f; accY = 0f
+            }
+        }
+        lastBrightness = if (lastBrightness < 0 || lifted) mean else lastBrightness * 0.8f + mean * 0.2f
 
-        if (!hasPrev || lifted || contrast < MIN_CONTRAST) {
-            swap(); hasPrev = contrast >= MIN_CONTRAST && !lifted
-            predX = 0f; predY = 0f
-            return Result(0f, 0f, false, contrast, mean)
+        if (lifted || !hasPrev || contrast < minContrast) {
+            swap(); hasPrev = contrast >= minContrast && !lifted
+            predX = 0f; predY = 0f; holdFrames = 0
+            return out(0f, 0f, false, contrast, mean)
         }
 
         // ---- coarse search on a 48x48 grid, centred on where we expect the texture to be
@@ -94,20 +154,32 @@ class OpticalFlow {
             if (c < fb) { fb = c; fx = sx; fy = sy }
         }
         fun f(sx: Int, sy: Int) = fine[(sy + F) * (2 * F + 1) + sx + F]
-        val ox = if (abs(fx) < F) parabola(f(fx - 1, fy), fb, f(fx + 1, fy)) else 0f
-        val oy = if (abs(fy) < F) parabola(f(fx, fy - 1), fb, f(fx, fy + 1)) else 0f
+        val ox = if (abs(fx) < F) subpixel(f(fx - 1, fy), fb, f(fx + 1, fy)) else 0f
+        val oy = if (abs(fy) < F) subpixel(f(fx, fy - 1), fb, f(fx, fy + 1)) else 0f
 
         swap()
         if (confidence >= MAX_CONFIDENCE) {
-            predX = 0f; predY = 0f
-            return Result(0f, 0f, false, contrast, mean)
+            // Lost the texture mid-flick (motion blur)? Coast on the last speed for a couple of
+            // frames instead of stopping dead; otherwise give up.
+            if (!still && holdFrames < MAX_HOLD && hypot(predX, predY) > 4f) {
+                holdFrames++
+                predX *= 0.8f; predY *= 0.8f
+                return out(predX, predY, true, contrast, mean)
+            }
+            predX = 0f; predY = 0f; holdFrames = 0
+            return out(0f, 0f, false, contrast, mean)
         }
+        holdFrames = 0
         val dx = fcx + fx + ox
         val dy = fcy + fy + oy
         predX = dx; predY = dy
-        // Learn the fixed glare only while moving: then the desk texture averages out and only the glare stays.
-        if (hypot(dx, dy) > 1f) for (i in 0 until N * N) bg[i] = bg[i] * 0.95f + image[i] * 0.05f
-        return Result(dx, dy, true, contrast, mean)
+        // Learn the fixed glare only while clearly moving, from a blurred frame: the desk texture
+        // averages out and only the glare/shading stays.
+        if (hypot(dx, dy) > 2f) {
+            boxBlur(image, tmp, 4)
+            for (i in 0 until N * N) bg[i] = bg[i] * 0.95f + tmp[i] * 0.05f
+        }
+        return deadband(dx, dy, contrast, mean)
     }
 
     private fun swap() { val t = prev; prev = cur; cur = t }
@@ -172,8 +244,9 @@ class OpticalFlow {
         return s
     }
 
-    private fun parabola(m: Float, c: Float, p: Float): Float {
-        val d = m - 2 * c + p
+    /** Sub-pixel peak for absolute-difference costs (a parabola fit snaps toward whole pixels). */
+    private fun subpixel(m: Float, c: Float, p: Float): Float {
+        val d = maxOf(m, p) - c
         return if (d <= 0f) 0f else ((m - p) / (2 * d)).coerceIn(-0.5f, 0.5f)
     }
 
@@ -185,5 +258,10 @@ class OpticalFlow {
         private const val F = 2     // fine search radius
         private const val MIN_CONTRAST = 0.25f
         private const val MAX_CONFIDENCE = 0.8f
+        private const val REL_CONTRAST = 0.004f
+        private const val MAX_HOLD = 2
+        private const val STILL_EXIT = 1.0f   // grid px of collected movement to leave "still"
+        private const val STILL_SPEED = 0.3f  // grid px per frame that counts as "not moving"
+        private const val STILL_FRAMES = 8
     }
 }

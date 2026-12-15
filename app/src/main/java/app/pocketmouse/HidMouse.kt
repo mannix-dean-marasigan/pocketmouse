@@ -13,17 +13,20 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import java.util.ArrayDeque
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
 /**
  * Turns the phone into a Bluetooth HID mouse + keyboard + media remote.
  * The computer needs no software: it sees a normal Bluetooth input device.
  *
- * All report state lives on one background thread ([io]); public methods just post to it,
- * so callers on the UI or sensor threads never block on Bluetooth.
+ * One instance per app process ([get]), owned by [MouseService] so the connection survives
+ * the screen turning off or leaving the app. All report state lives on one background
+ * thread ([io]); public methods just post to it, so callers never block on Bluetooth.
  */
 @SuppressLint("MissingPermission")
-class HidMouse(context: Context, private val listener: Listener) {
+class HidMouse private constructor(context: Context) {
 
     enum class State { UNSUPPORTED, STARTING, READY, CONNECTING, CONNECTED }
 
@@ -37,12 +40,23 @@ class HidMouse(context: Context, private val listener: Listener) {
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("pocketmouse-hid").apply { start() }
     private val io = Handler(thread.looper)
+    private val listeners = CopyOnWriteArraySet<Listener>()
 
     private var hid: BluetoothHidDevice? = null
+    private var proxyRequested = false
+    private var registerTries = 0
+    @Volatile var stopped = false
+        private set
     @Volatile var host: BluetoothDevice? = null
         private set
     @Volatile var state = State.STARTING
         private set
+    @Volatile var stateDevice: BluetoothDevice? = null
+        private set
+
+    // auto-reconnect
+    private var userDisconnected = false
+    private var reconnectDelay = RECONNECT_MIN_MS
 
     // ---- report state (io thread only) ----
     private var mx = 0f
@@ -50,14 +64,20 @@ class HidMouse(context: Context, private val listener: Listener) {
     private var wheel = 0f
     private var pan = 0f
     private var buttons = 0
-    private var lastSend = 0L
+    private var lastMouseSend = 0L
+    private var mouseDirty = false          // a button report failed to send: resend current state
+    private var tickPending = false
+    private val keyQueue = ArrayDeque<Pair<Int, ByteArray>>()
+    private var keyTries = 0
+    private var keyPumpPending = false
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             if (registered) {
+                registerTries = 0
                 if (host == null) setState(State.READY, null)
                 val target = pluggedDevice ?: lastHost()
-                if (target != null && host == null) connect(target)
+                if (target != null && host == null && !userDisconnected) connect(target)
             } else {
                 host = null
                 setState(State.STARTING, null)
@@ -68,14 +88,17 @@ class HidMouse(context: Context, private val listener: Listener) {
             when (st) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     host = device
+                    reconnectDelay = RECONNECT_MIN_MS
+                    main.removeCallbacks(reconnect)
                     prefs.edit().putString("host", device.address).apply()
                     setState(State.CONNECTED, device)
                 }
                 BluetoothProfile.STATE_CONNECTING -> if (host == null) setState(State.CONNECTING, device)
                 BluetoothProfile.STATE_DISCONNECTED -> if (host == null || host == device) {
                     host = null
-                    io.post { buttons = 0 }
+                    io.post { buttons = 0; keyQueue.clear() }
                     setState(State.READY, null)
+                    scheduleReconnect()
                 }
             }
         }
@@ -91,35 +114,50 @@ class HidMouse(context: Context, private val listener: Listener) {
         }
     }
 
-    private val tick = object : Runnable {
-        override fun run() {
-            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
-            io.postDelayed(this, 4)
-        }
+    /** Flushes leftover motion; scheduled only while there is something to send (no idle wake-ups). */
+    private val tick = Runnable {
+        tickPending = false
+        flushMotion()
+    }
+
+    private val reconnect = Runnable {
+        if (stopped || userDisconnected || host != null) return@Runnable
+        if (state != State.READY) return@Runnable
+        lastHost()?.let { connect(it, auto = true) }
+        reconnectDelay = (reconnectDelay * 2).coerceAtMost(RECONNECT_MAX_MS)
+        scheduleReconnect()
     }
 
     // ------------------------------------------------------------------ lifecycle
 
+    fun addListener(l: Listener) { listeners.add(l); main.post { l.onHidState(state, stateDevice) } }
+    fun removeListener(l: Listener) { listeners.remove(l) }
+
     fun start() {
         val a = adapter ?: return setState(State.UNSUPPORTED, null)
-        if (hid != null) return
+        if (stopped || proxyRequested) return   // the system re-delivers the proxy after Bluetooth restarts
+        proxyRequested = true
         setState(State.STARTING, null)
-        val ok = a.getProfileProxy(ctx, object : BluetoothProfile.ServiceListener {
-            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                hid = proxy as BluetoothHidDevice
-                register()
-            }
+        val ok = try {
+            a.getProfileProxy(ctx, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    hid = proxy as BluetoothHidDevice
+                    register()
+                }
 
-            override fun onServiceDisconnected(profile: Int) {
-                hid = null
-                host = null
-                setState(State.STARTING, null)
-            }
-        }, BluetoothProfile.HID_DEVICE)
-        if (!ok) setState(State.UNSUPPORTED, null)
-        else main.postDelayed({ if (hid == null) setState(State.UNSUPPORTED, null) }, 5000)
-        io.removeCallbacks(tick)
-        io.post(tick)
+                override fun onServiceDisconnected(profile: Int) {
+                    // Bluetooth turned off: keep the proxy request; onServiceConnected fires again when it's back.
+                    hid = null
+                    host = null
+                    setState(State.STARTING, null)
+                }
+            }, BluetoothProfile.HID_DEVICE)
+        } catch (e: SecurityException) { false }
+        if (!ok) { proxyRequested = false; setState(State.UNSUPPORTED, null) }
+        else main.postDelayed({
+            // Only give up if the HID service never showed up at all.
+            if (hid == null && state == State.STARTING && a.isEnabled) setState(State.UNSUPPORTED, null)
+        }, 10_000)
     }
 
     private fun register() {
@@ -134,11 +172,17 @@ class HidMouse(context: Context, private val listener: Listener) {
         val ok = try {
             hid?.registerApp(sdp, null, qos, Executors.newSingleThreadExecutor(), callback) ?: false
         } catch (e: SecurityException) { false }
-        if (!ok) setState(State.UNSUPPORTED, null)
+        if (!ok) {
+            // Usually means the stack isn't ready yet, or a previous registration is still active. Retry.
+            if (++registerTries <= 5) main.postDelayed({ if (hid != null && host == null) register() }, 2000L * registerTries)
+            else setState(State.UNSUPPORTED, null)
+        }
     }
 
+    /** Fully turn off (user chose "Turn off"). */
     fun stop() {
-        io.removeCallbacks(tick)
+        stopped = true
+        main.removeCallbacks(reconnect)
         try {
             host?.let { hid?.disconnect(it) }
             hid?.unregisterApp()
@@ -147,18 +191,37 @@ class HidMouse(context: Context, private val listener: Listener) {
         hid = null
         host = null
         thread.quitSafely()
+        if (instance === this) instance = null
     }
 
-    fun connect(device: BluetoothDevice) {
+    fun connect(device: BluetoothDevice, auto: Boolean = false) {
+        if (!auto) { userDisconnected = false; reconnectDelay = RECONNECT_MIN_MS }
         try {
             host?.let { if (it != device) hid?.disconnect(it) }
-            setState(State.CONNECTING, device)
-            if (hid?.connect(device) != true) setState(State.READY, null)
-        } catch (e: SecurityException) { setState(State.READY, null) }
+            if (!auto) setState(State.CONNECTING, device)
+            if (hid?.connect(device) != true && !auto) setState(State.READY, null)
+        } catch (e: SecurityException) { if (!auto) setState(State.READY, null) }
     }
 
     fun disconnect() {
+        userDisconnected = true
+        main.removeCallbacks(reconnect)
         try { host?.let { hid?.disconnect(it) } } catch (_: SecurityException) {}
+    }
+
+    /** Called when the app comes to the front: try the last computer right away. */
+    fun reconnectNow() {
+        if (host == null && !userDisconnected && state == State.READY) {
+            reconnectDelay = RECONNECT_MIN_MS
+            main.removeCallbacks(reconnect)
+            main.post(reconnect)
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (stopped || userDisconnected || lastHost() == null) return
+        main.removeCallbacks(reconnect)
+        main.postDelayed(reconnect, reconnectDelay)
     }
 
     fun lastHost(): BluetoothDevice? {
@@ -168,52 +231,67 @@ class HidMouse(context: Context, private val listener: Listener) {
 
     private fun setState(s: State, d: BluetoothDevice?) {
         state = s
-        main.post { listener.onHidState(s, d) }
+        stateDevice = d
+        main.post { for (l in listeners) l.onHidState(s, d) }
     }
 
     // ------------------------------------------------------------------ mouse
 
-    /** Sent right away (no waiting for a timer), at most one report per [MIN_INTERVAL_MS] so the Bluetooth queue never backs up. */
-    fun move(dx: Float, dy: Float) {
-        io.post {
-            mx += dx; my += dy
-            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
-        }
-    }
+    /** Sent right away, at most one report per [MIN_INTERVAL_MS]; leftovers go out on [tick]. */
+    fun move(dx: Float, dy: Float) { io.post { mx += dx; my += dy; pump() } }
 
     /** [v] in wheel notches (positive = up), [h] in pan notches (positive = right). */
-    fun scroll(v: Float, h: Float) {
-        io.post {
-            wheel += v; pan += h
-            if (SystemClock.uptimeMillis() - lastSend >= MIN_INTERVAL_MS) flushMotion()
-        }
-    }
+    fun scroll(v: Float, h: Float) { io.post { wheel += v; pan += h; pump() } }
 
     fun button(bit: Int, down: Boolean) {
         io.post {
-            flushMotion()
             buttons = if (down) buttons or bit else buttons and bit.inv()
-            sendMouse(0, 0, 0, 0)
+            // Button changes always go out immediately (with any pending motion) and are retried if lost.
+            if (!sendMouseNow()) { mouseDirty = true; scheduleTick(MIN_INTERVAL_MS) }
         }
     }
 
     fun click(bit: Int) { button(bit, true); button(bit, false) }
 
-    fun releaseAll() { io.post { if (buttons != 0) { buttons = 0; sendMouse(0, 0, 0, 0) } } }
+    fun releaseAll() { io.post { if (buttons != 0) { buttons = 0; if (!sendMouseNow()) { mouseDirty = true; scheduleTick(MIN_INTERVAL_MS) } } } }
 
-    private fun flushMotion() {
-        var ix = mx.toInt().coerceIn(-32767, 32767)
-        var iy = my.toInt().coerceIn(-32767, 32767)
-        val iw = wheel.toInt().coerceIn(-127, 127)
-        val ip = pan.toInt().coerceIn(-127, 127)
-        mx -= ix; my -= iy; wheel -= iw; pan -= ip
-        if (host == null) { mx = 0f; my = 0f; wheel = 0f; pan = 0f; return }
-        if (ix != 0 || iy != 0 || iw != 0 || ip != 0) sendMouse(ix, iy, iw, ip)
+    private fun pump() {
+        val wait = MIN_INTERVAL_MS - (SystemClock.uptimeMillis() - lastMouseSend)
+        if (wait <= 0) flushMotion() else scheduleTick(wait)
     }
 
-    private fun sendMouse(dx: Int, dy: Int, w: Int, p: Int) {
-        lastSend = SystemClock.uptimeMillis()
-        send(ID_MOUSE, byteArrayOf(
+    private fun scheduleTick(delay: Long) {
+        if (tickPending) return
+        tickPending = true
+        io.postDelayed(tick, delay)
+    }
+
+    private fun flushMotion() {
+        if (host == null) { mx = 0f; my = 0f; wheel = 0f; pan = 0f; mouseDirty = false; return }
+        val ix = mx.toInt().coerceIn(-32767, 32767)
+        val iy = my.toInt().coerceIn(-32767, 32767)
+        val iw = wheel.toInt().coerceIn(-127, 127)
+        val ip = pan.toInt().coerceIn(-127, 127)
+        if (ix == 0 && iy == 0 && iw == 0 && ip == 0 && !mouseDirty) return
+        if (sendMouse(ix, iy, iw, ip)) {
+            mx -= ix; my -= iy; wheel -= iw; pan -= ip
+            mouseDirty = false
+        }
+        // Something left (big move clipped, or the send failed)? Come back shortly.
+        if (mouseDirty || mx.toInt() != 0 || my.toInt() != 0 || wheel.toInt() != 0 || pan.toInt() != 0) scheduleTick(MIN_INTERVAL_MS)
+    }
+
+    private fun sendMouseNow(): Boolean {
+        val ix = mx.toInt().coerceIn(-32767, 32767)
+        val iy = my.toInt().coerceIn(-32767, 32767)
+        val ok = sendMouse(ix, iy, 0, 0)
+        if (ok) { mx -= ix; my -= iy }
+        return ok
+    }
+
+    private fun sendMouse(dx: Int, dy: Int, w: Int, p: Int): Boolean {
+        lastMouseSend = SystemClock.uptimeMillis()
+        return send(ID_MOUSE, byteArrayOf(
             buttons.toByte(),
             (dx and 0xFF).toByte(), (dx shr 8 and 0xFF).toByte(),
             (dy and 0xFF).toByte(), (dy shr 8 and 0xFF).toByte(),
@@ -222,11 +300,13 @@ class HidMouse(context: Context, private val listener: Listener) {
     }
 
     // ------------------------------------------------------------------ keyboard & media
+    // Key presses go through a paced queue: if Bluetooth drops a "release" report the computer
+    // would auto-repeat the key forever, so every report is retried until it's accepted.
 
     fun key(code: Int, mods: Int = 0) {
         io.post {
-            send(ID_KEYBOARD, byteArrayOf(mods.toByte(), 0, code.toByte(), 0, 0, 0, 0, 0))
-            send(ID_KEYBOARD, ByteArray(8))
+            enqueue(ID_KEYBOARD, byteArrayOf(mods.toByte(), 0, code.toByte(), 0, 0, 0, 0, 0))
+            enqueue(ID_KEYBOARD, ByteArray(8))
         }
     }
 
@@ -234,27 +314,56 @@ class HidMouse(context: Context, private val listener: Listener) {
         io.post {
             for (ch in text) {
                 val (code, shift) = Keymap.lookup(ch) ?: continue
-                send(ID_KEYBOARD, byteArrayOf((if (shift) Keymap.MOD_SHIFT else 0).toByte(), 0, code.toByte(), 0, 0, 0, 0, 0))
-                send(ID_KEYBOARD, ByteArray(8))
+                enqueue(ID_KEYBOARD, byteArrayOf((if (shift) Keymap.MOD_SHIFT else 0).toByte(), 0, code.toByte(), 0, 0, 0, 0, 0))
+                enqueue(ID_KEYBOARD, ByteArray(8))
             }
         }
     }
 
     fun media(usage: Int) {
         io.post {
-            send(ID_CONSUMER, byteArrayOf((usage and 0xFF).toByte(), (usage shr 8 and 0xFF).toByte()))
-            send(ID_CONSUMER, ByteArray(2))
+            enqueue(ID_CONSUMER, byteArrayOf((usage and 0xFF).toByte(), (usage shr 8 and 0xFF).toByte()))
+            enqueue(ID_CONSUMER, ByteArray(2))
         }
     }
 
-    private fun send(id: Int, data: ByteArray) {
-        val h = host ?: return
-        try { hid?.sendReport(h, id, data) } catch (_: SecurityException) {}
+    private fun enqueue(id: Int, data: ByteArray) {
+        if (host == null) return
+        keyQueue.add(id to data)
+        if (!keyPumpPending) { keyPumpPending = true; io.post(keyPump) }
+    }
+
+    private val keyPump: Runnable = object : Runnable {
+        override fun run() {
+            keyPumpPending = false
+            val next = keyQueue.peekFirst() ?: return
+            if (host == null) { keyQueue.clear(); return }
+            if (send(next.first, next.second) || ++keyTries > 50) {
+                keyQueue.pollFirst(); keyTries = 0
+            }
+            if (keyQueue.isNotEmpty()) { keyPumpPending = true; io.postDelayed(this, KEY_INTERVAL_MS) }
+        }
+    }
+
+    private fun send(id: Int, data: ByteArray): Boolean {
+        val h = host ?: return false
+        return try { hid?.sendReport(h, id, data) == true } catch (_: SecurityException) { false }
     }
 
     companion object {
         /** 125 Hz, the report rate of a normal Bluetooth mouse. */
         private const val MIN_INTERVAL_MS = 8L
+        private const val KEY_INTERVAL_MS = 8L
+        private const val RECONNECT_MIN_MS = 2000L
+        private const val RECONNECT_MAX_MS = 30_000L
+
+        @Volatile private var instance: HidMouse? = null
+
+        /** The app-wide instance (created on first use, or again after [stop]). */
+        fun get(context: Context): HidMouse =
+            instance ?: synchronized(this) { instance ?: HidMouse(context).also { instance = it } }
+
+        fun current(): HidMouse? = instance
 
         const val LEFT = 1
         const val RIGHT = 2
